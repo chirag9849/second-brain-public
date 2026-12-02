@@ -1,0 +1,47 @@
+# keys and secrets
+*.key
+*.pem
+*.jks
+*.keystore
+key.properties
+secrets*.toml
+!secrets*.example.toml
+*token*.json
+*client_secret*.json
+.env
+.env.*
+!.env.example
+
+# personal data and local settings
+config.toml
+vault/
+data/
+logs/
+research/*
+!research/*.md
+.claude/settings.local.json
+
+# build output
+build/
+dist/
+out/
+obj/
+bin/
+*.apk
+*.zip
+*.exe
+*.crx
+__pycache__/
+*.pyc
+
+# re-downloadable
+.venv/
+venv/
+node_modules/
+models/
+.wrangler/
+
+# backups
+*.bak*
+
+# files over 50 MB: none in this project (the 63 MB model lives in models/, ignored above)

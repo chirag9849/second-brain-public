@@ -1,0 +1,45 @@
+# Runs the test suite on Linux for every push and pull request.
+# The app itself runs on Windows only; on Linux about 37 tests that call Windows skip.
+# The job runs only in a public repository, so a private copy never spends Actions minutes.
+name: tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 1"   # weekly: catches a new package release that breaks something
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13", "3.14"]
+        packages: ["requirements-cloud.txt"]   # the tested versions
+        include:
+          - python: "3.14"
+            packages: "requirements.txt"       # the newest versions a new user gets
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: ${{ matrix.packages }}
+      - name: System library for Qt
+        run: sudo apt-get update && sudo apt-get install -y libegl1
+      - name: Packages
+        run: python -m pip install -r ${{ matrix.packages }}
+      - name: Tests
+        run: python -m unittest discover -s tests
+      - name: Tool tests
+        run: python -m unittest discover -s tools -p "test_fetch_models.py"

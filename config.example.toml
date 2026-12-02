@@ -1,0 +1,123 @@
+# Second Brain settings. Copy this file to config.toml and edit the copy.
+# Anything left out falls back to the defaults in secondbrain/config.py.
+# Close and start Second Brain again after a change.
+
+[panel]
+screen = 1            # the panel lives on this screen (numbers: see [screens])
+away_screen = 2       # where it goes while you work on its home screen
+                      # (with one screen only, the panel stays where it is)
+corner = "top-right"  # top-right | top-left | bottom-right | bottom-left
+width = 430           # in 100%-scaling pixels
+height = 680
+glass = true          # frosted glass: Windows blurs what is behind the panel
+# Three dials, 0 = clear, 1 = solid:
+blur_tint = 0.22      # how dark Windows makes the blur itself
+opacity = 0.34        # the dark tint the panel lays over the blur
+card_extra = 0.18     # how much more solid a card is than the panel around it
+fold_older = true     # a new card opens; the ones before it fold to one line
+undo_seconds = 12     # how long "Bring back" stays after an X or Clear
+in_screen_shares = true  # seen in Meet / Zoom when you share the screen it is on
+                         # (also a switch in the tray menu)
+
+[screens]
+# Numbers for "screen" and "away_screen" above. Each value is a refresh rate in Hz: the
+# first screen found with that rate becomes screen 1, the next one screen 2, and so on.
+# Screens that match nothing follow, left to right. [] (the default) means plain
+# left-to-right order: screen 1 is the leftmost. Example for a 144 Hz and a 60 Hz
+# monitor, with the 144 Hz one as screen 1: [144, 60]
+by_refresh = []
+
+[watch]
+# A look needs a key press or mouse move AND a visible change on the window in front.
+settle_s = 3.0        # the screen must be still this long before a look
+min_gap_s = 15.0      # least time between two looks
+busy_every_s = 60.0   # while you keep typing or scrolling, look this often anyway
+changed_fraction = 0.04   # how much of the window must change (4%) to count
+idle_pause_s = 180    # no keys or mouse for this long: stop looking
+max_looks_per_minute = 4
+skip_apps = ["vlc.exe", "spotify.exe"]   # never looked at
+skip_titles = ["Netflix"]                # window titles that are never looked at
+
+[privacy]
+# Never looked at: banking, password managers, private (incognito) windows, sign-in,
+# payment and verification-code pages. The built-in list is in secondbrain/privacy.py.
+# WhatsApp and email are allowed. Add your own here, or take a site off the built-in
+# list with allow_sites (for example a bank's investor pages you read for work).
+extra_apps = []
+extra_sites = []
+extra_titles = []
+allow_apps = []
+allow_sites = []
+
+[better_prompt]
+# While Claude is in front, a "Better prompt" card for the draft you are typing, with a
+# Copy button. It never types into Claude. It needs Relay, a separate small local tool
+# that serves your draft on 127.0.0.1:8765; if Relay is not running, nothing happens.
+# Costs about Rs 0.02 a card, counted in the daily cap. Off while Second Brain is paused.
+# More settings (min_chars, min_change, wait_s, min_gap_s, max_notes) are in config.py.
+enabled = false       # set true if you run Relay
+
+[owner]
+# One or two lines about you and your work. They are sent with each look so suggestions
+# fit you. Leave empty to send nothing about you.
+about = ""
+
+[suggest]
+min_gap_s = 40                 # least time between two cards in the panel
+quiet_after_not_now_min = 10   # "Not now" silences that app for this long
+
+[models]
+# watch: reads the screen. cards: writes the cards. write: summaries of saved articles.
+# ask: the Ask box and spoken questions.
+watch = "claude-haiku-5-5"
+cards = "claude-haiku-5-5"
+write = "claude-haiku-5-5"
+ask = "claude-sonnet-5-5"
+
+[spend]
+# Amounts are in Indian rupees (INR). Watching pauses for the day when the cap is reached.
+daily_cap_inr = 25    # 0 means NO cap: paid calls never stop. To spend nothing, use --dry-run.
+usd_to_inr = 88       # converts the dollar prices of the models into rupees
+# A higher cap for the first days, if you want one: boost_cap_inr applies through the
+# date in boost_until, written as YYYY-MM-DD (for example "2026-12-31"), then daily_cap_inr
+# again. 0 = no boost. A date in another form is ignored, and the panel says so.
+boost_cap_inr = 0
+boost_until = ""
+
+[spotlight]
+# The small pointer with an arrow on the screen you are working on.
+# "important" = appears by itself only for a high-priority fix
+# "click"     = only when you press "Show me" on a card
+# "off"       = never
+mode = "important"
+seconds = 14            # how long it stays if you do nothing
+min_gap_s = 120         # least time between two that appear by themselves
+in_screen_shares = true # visible when you share your screen
+opacity = 0.55          # how solid the tint over the bubble's frosted glass is
+
+[presenter]
+# Presenter mode.
+# While you share your screen: bigger text, no quotes, and what you said, searches, your
+# notes and reviews shown as a title only. Also from the tray menu and by voice.
+auto_detect = true      # turn on by itself while Zoom, Teams or Meet is sharing
+poll_s = 2.0            # how often the open windows are checked for a share
+end_after_s = 6.0       # the share must be gone this long before it turns off
+scale = 1.3             # how much bigger the cards' text is (1 to 2)
+private_kinds = ["heard", "search", "jot", "noted", "review", "journal", "better"]
+extra_share_titles = [] # window titles that mean "sharing", if your app is missed
+
+[tour]
+# "Walk them through the model": the pointer steps through the key cells of the sheet
+# in front, one short line at each, with Next and Stop.
+step_s = 8.0            # moves on by itself after this long
+max_stops = 8
+scroll_to_cells = false # true lets it scroll Excel to a key cell off the screen
+use_model = true        # one Haiku call writes the lines (about Rs 0.02); false = local wording
+
+[api]
+key_env = "SECOND_BRAIN_API_KEY"   # the name of the Windows setting that holds the key
+
+[hotkey]
+pause = "ctrl+alt+b"
+search = "ctrl+alt+f"   # search what you've read, from any window ("" for none)
+ask = "ctrl+alt+a"      # ask Claude (Sonnet) about the screen and your reading ("" for none)

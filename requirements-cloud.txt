@@ -1,0 +1,18 @@
+# Packages for running the tests on Linux or macOS. Pinned to the tested versions.
+# Left out on purpose (Windows only): pywin32, uiautomation, comtypes, winrt-* (screen reading,
+#   OCR, COM). Tests that need them are skipped there.
+# Not listed: the public embedding model (fetch it with: python tools/fetch_models.py).
+# PySide6-Essentials is large (about 100 MB); it is here for the Qt tests. Qt needs the system
+#   library libEGL (on Debian and Ubuntu: apt-get install -y libegl1).
+anthropic==2.10.0
+fastembed==0.9.1
+httpx==0.28.1
+mcp==2.3.0
+mss==10.2.0
+numpy==2.5.5
+openpyxl==3.1.5
+pillow==13.0.0
+psutil==7.2.2
+pymupdf==2.1
+PySide6-Essentials==6.12.0
+trafilatura==2.3.1

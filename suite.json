@@ -1,0 +1,18 @@
+{
+  "id": "second-brain",
+  "title": "Second Brain",
+  "about": "Your own notes assistant that sits beside your work and remembers what you read and write.",
+  "python": "3.12",
+  "requirements": "requirements.txt",
+  "setup": [["python", "tools/fetch_models.py"]],
+  "start": ["pythonw", "-m", "secondbrain"],
+  "stop": {"kind": "event", "value": "Local\\SecondBrainStop"},
+  "running": {"kind": "mutex", "value": "Local\\SecondBrainRunning"},
+  "keys": [
+    {"env": "SECOND_BRAIN_API_KEY", "need": "required", "why": "Second Brain asks Claude to think over your notes. Get a key at console.anthropic.com."}
+  ],
+  "at_sign_in": true,
+  "default_on": false,
+  "needs": [],
+  "platforms": ["windows"]
+}
