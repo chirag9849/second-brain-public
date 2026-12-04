@@ -54,8 +54,31 @@ allow_sites = []
 # Copy button. It never types into Claude. It needs Relay, a separate small local tool
 # that serves your draft on 127.0.0.1:8765; if Relay is not running, nothing happens.
 # Costs about Rs 0.02 a card, counted in the daily cap. Off while Second Brain is paused.
+# The card names up to 3 things to improve and offers the better prompt under Copy. It
+# leaves short drafts (under min_words) and drafts a free local check finds clear alone,
+# makes one card per draft, and at most one card every card_gap_s and max_per_hour an hour.
 # More settings (min_chars, min_change, wait_s, min_gap_s, max_notes) are in config.py.
 enabled = false       # set true if you run Relay
+min_words = 8
+card_gap_s = 90
+max_per_hour = 6
+# The same help for the message you write in WhatsApp (Brave or the app), read from the
+# screen by Windows' OCR. "off" (default), "check" (only counts in the log, nothing paid,
+# no card) or "on". The OCR cannot always tell your draft from the chat, so use "check" first.
+# "on" alone behaves exactly as "check". It makes cards only when whatsapp_verified = true is
+# also set, and that is for after the PC geometry check passed for all four cases (contact
+# or group info panel open, reply quote, empty box, read-only group notice). When it does
+# call, only the draft text goes to Haiku, but OCR can read other text as part of it.
+whatsapp = "off"
+whatsapp_verified = false
+chat_min_words = 10
+
+[lab]
+# Two free ideas run in shadow: they only write counts and note ids to data/lab_shadow.jsonl
+# (no screen text), show nothing, cost nothing, and stop by themselves after `days` days.
+# python scripts/lab_report.py prints the result. Needs the local meaning search.
+shadow = true
+days = 7
 
 [model_check]
 # A free, local check of the Excel model in front: typed numbers in formulas, broken

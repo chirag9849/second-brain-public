@@ -155,6 +155,23 @@ class Observation:
     ocr_lines: list = field(default_factory=list)
 
 
+@dataclass
+class TextMoment:
+    """What the free text check read at one moment, for the helpers that need no picture
+    (chat advice, the lab). Only built after the block list and the secrets check passed.
+    `lines` are ocr.OcrLine items in the pixels of `size`; `idle` is seconds since his last
+    key press or mouse move."""
+    window: object
+    app: str
+    kind: str
+    url: str | None
+    reason: str
+    idle: float | None
+    text: str
+    lines: list
+    size: tuple
+
+
 class Watcher(threading.Thread):
     """Checks the window in front a couple of times a second and calls `on_look` when
     the Pacer says so. `on_status(state, text)` reports what it is doing, in plain words.
@@ -189,6 +206,9 @@ class Watcher(threading.Thread):
         # called with Excel's window when its cell fingerprint changes. None = off.
         self.on_excel = None
         self.on_excel_due = None        # the check's trailing recheck, once per tick
+        # Called with a TextMoment each time the text check read a window and found no
+        # secret in it (chat advice, the lab). None = off. It must return quickly.
+        self.on_text = None
         self._excel_last: dict = {}
         gm = _section(cfg, "games")
         self.games = (GameCheck(extra=gm.extra, never=gm.never, interval_s=gm.interval_s,
@@ -423,6 +443,7 @@ class Watcher(threading.Thread):
                 self._say("blocked", self._held[1])
                 return False, None
         self._held = None
+        self._offer_text(win, reason, text)
         fp = _NO_PRINT
         if self.on_excel is not None and win.exe == "excel.exe":
             fp = self.excel_print(win.hwnd)
@@ -445,6 +466,20 @@ class Watcher(threading.Thread):
             self.gate.record(key, lines=lines, thumb=small, excel=fp)
         return d.look, text
 
+
+    def _offer_text(self, win, reason: str, text) -> None:
+        if self.on_text is None or text is None:
+            return
+        try:
+            idle = winapi.idle_seconds()
+        except Exception:
+            idle = None
+        try:
+            self.on_text(TextMoment(window=win, app=self._app, kind=self._kind, url=self._url,
+                                    reason=reason, idle=idle, text=text.text,
+                                    lines=list(text.lines), size=tuple(text.size)))
+        except Exception:
+            log.warning("watcher: a text helper failed", exc_info=True)
 
     def _excel_changed(self, hwnd, fp) -> None:
         """Hands Excel's window to the model check when its cells changed. The check runs

@@ -133,6 +133,44 @@ DEFAULTS: dict = {
         "wait_s": 1.5,              # the draft must hold still this long (you may be typing)
         "min_gap_s": 10.0,          # never more than one model call in this time
         "max_notes": 3,             # your notes offered as context, at most
+        # Advice (2026-12-04): the card names up to 3 things to improve and offers the
+        # better prompt under Copy.
+        "min_words": 8,             # a shorter draft is left alone
+        "local_check": True,        # a draft the free local check finds clear is never sent
+        "card_gap_s": 90.0,         # least time between two cards (Claude or WhatsApp)
+        "max_per_hour": 6,          # most cards an hour
+        # The same help for the message you write in WhatsApp (Brave or the app). The draft
+        # is read from the screen by Windows' OCR, which cannot always tell it from the
+        # chat's other text, so it is OFF until the PC check says it is reliable.
+        # "off" = nothing; "check" = only counts in the log, no paid call, no card;
+        # "on" = a card for a draft of chat_min_words or more, but ONLY with
+        # whatsapp_verified = true; "on" alone behaves exactly as "check" (counts only).
+        "whatsapp": "off",
+        # Set true only after the PC geometry check passed for all four cases (info panel,
+        # reply quote, empty box, read-only group notice): see the report.
+        "whatsapp_verified": False,
+        "chat_min_words": 10,       # a shorter message is left alone
+        "chat_max_words": 150,      # a longer one is probably not only your draft
+        "chat_idle_s": 20.0,        # you must have typed or clicked this recently
+        "chat_gap_s": 120.0,        # least time between two paid calls for chats
+        "chat_band": 0.08,          # the message box is the lowest this share of the window
+        "chat_left": 0.30,          # and starts right of this share of its width
+    },
+    "lab": {
+        # Two free ideas run in SHADOW (2026-12-04): they log what they would have shown
+        # (counts and note ids only, in data/lab_shadow.jsonl), show nothing and cost
+        # nothing. They stop by themselves `days` days after the first run.
+        # scripts/lab_report.py reads the log. Needs the local meaning search.
+        "shadow": True,
+        "days": 7,
+        "chat_floor": 0.62,         # idea 1: a note this close to a chat is "your notes on this"
+        "chat_notes": 3,            # at most this many notes in one
+        "link_floor": 0.70,         # idea 2: a key point this close to the page you read
+        "min_age_h": 6.0,           # idea 2: the note was first read at least this long ago
+        "need_overlap": 2,          # idea 2: shared words or names the link must have
+        "min_words": 80,            # idea 2: the page must have this many words on screen
+        "repeat_s": 600.0,          # the same window and notes are logged once in this time
+        "opened_hours": 24.0,       # "opened later" counts within this many hours
     },
     "owner": {
         # One or two lines about you and your work, sent with each look so the
@@ -217,7 +255,7 @@ DEFAULTS: dict = {
         # assistant, search passages from your notes, your spoken notes ("noted") and your
         # day and week reviews. Quotes are hidden on every card.
         "private_kinds": ["heard", "search", "jot", "noted", "review", "journal", "better",
-                          "recall"],
+                          "better_msg", "recall"],
         # Window titles (regular expressions) that mean "a share is on", for an app the
         # built-in list misses. Any app.
         "extra_share_titles": [],
@@ -412,9 +450,35 @@ def load(path: Path | None = None) -> Section:
             if until and boost_last_day(until) is None:
                 problems.append(f'spend.boost_until should be a date like "2026-12-31", '
                                 f'not "{until}", so the boost cap is not used')
+            _lab_shadow(cfg, path, problems)
             if problems:
                 cfg["_warnings"] = problems
     return Section(cfg)
+
+
+_OFF_WORDS = ("false", "off", "no", "0", "none", "")
+_ON_WORDS = ("true", "on", "yes", "1")
+
+
+def _lab_shadow(cfg: dict, path, problems: list) -> None:
+    """`[lab] shadow = "false"` (a string) must read as off, not as a non-empty string that
+    is true. Reads the raw value again so the merge's type fallback cannot hide it. A value
+    that is neither a bool nor one of the known words is unreadable: the lab is switched
+    OFF (no showing and no shadow logging) and a warning says so."""
+    try:
+        raw = tomllib.loads(_text(path.read_bytes())).get("lab", {}).get("shadow", None)
+    except Exception:
+        return
+    if raw is None or isinstance(raw, bool):
+        return
+    word = str(raw).strip().lower()
+    if word in _OFF_WORDS:
+        cfg["lab"]["shadow"] = False
+    elif word in _ON_WORDS:
+        cfg["lab"]["shadow"] = True
+    else:
+        cfg["lab"]["shadow"] = False
+        problems.append(f'lab.shadow = {raw!r} is not true or false, so the lab is off')
 
 
 def boost_last_day(value) -> date | None:

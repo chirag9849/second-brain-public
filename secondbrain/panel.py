@@ -48,8 +48,13 @@ KINDS = {
     "review": ("REVIEW", "#b5e655"),       # day and week in review (review.py)
     "tour": ("MODEL TOUR", "#ffb86b"),     # walking through the model (tour.py)
     "better": ("BETTER PROMPT", "#ffd479"),    # the draft he is typing in Claude (2026-11-28)
+    "better_msg": ("BETTER MESSAGE", "#ffc27a"),   # the message he is writing in WhatsApp
     "recall": ("REMEMBER", "#9ee6c9"),     # spaced recall (recall.py), on by default
 }
+
+# Kinds that quote his drafts or his notes: a title only in presenter mode and during a
+# screen share, whatever `presenter.private_kinds` in his config.toml says (check, 2026-12-04).
+ALWAYS_PRIVATE = frozenset({"better", "better_msg", "recall"})
 
 # @PANEL@ and @CARD@ are filled in from the settings: the backgrounds are see-through
 # ("slightly transparent") while the text stays solid.
@@ -158,6 +163,7 @@ VEILS = {"heard": "What you said is hidden while you present",
          "review": "Your review is hidden while you present",
          "journal": "Your review is hidden while you present",
          "better": "Your prompt is hidden while you present",
+         "better_msg": "Your message is hidden while you present",
          "recall": "Your notes are hidden while you present"}
 
 
@@ -905,7 +911,9 @@ class Panel(QWidget):
 
     def _is_private(self, data: dict) -> bool:
         # The model check's cards quote his model's labels and cells: a title only.
-        return (data.get("kind") in set(self.cfg.presenter.private_kinds)
+        # Better message / Better prompt / recall quote his drafts or his notes: hidden in
+        # presenter mode and during a screen share whatever private_kinds says.
+        return (data.get("kind") in (set(self.cfg.presenter.private_kinds) | ALWAYS_PRIVATE)
                 or bool(data.get("model_check")))
 
     def set_presenter(self, on: bool) -> None:

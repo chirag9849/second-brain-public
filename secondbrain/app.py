@@ -191,6 +191,8 @@ class Controller:
         self.privacy = None
         self.brain = None
         self.better = None
+        self.chat_advice = None
+        self.lab = None
         self.vault = None
         self.dry = True
         self.dry_looks = 0
@@ -334,6 +336,7 @@ class Controller:
         self.model_check = modelcheck.attach(self.cfg, self.watcher, self._check_card)
         if self.brain is not None:                        # no paid look scrolling a saved page
             self.watcher.page_saved = self.brain.is_saved_page
+        self._start_text_helpers()
         self.watcher.start()
         self._start_better_prompt()
 
@@ -348,10 +351,55 @@ class Controller:
             self.better = BetterPrompt(
                 self.cfg, client=self.brain.client, vault=self.vault, ledger=self.ledger,
                 privacy=self.privacy, emit_card=self._emit_better,
-                paused=lambda: self.paused)
+                paused=lambda: self.paused, limits=self._advice_limits())
             self.better.start()
         except Exception:
             log.exception("app: the better-prompt card didn't start")
+
+    def _advice_limits(self):
+        """One limit for the Claude and the WhatsApp advice: paid calls, not cards."""
+        if getattr(self, "_limits", None) is None:
+            from .advice import Limits
+            s = self.cfg.better_prompt
+            self._limits = Limits(card_gap_s=float(s.card_gap_s), per_hour=int(s.max_per_hour))
+        return self._limits
+
+    def _start_text_helpers(self) -> None:
+        """Helpers that read the text the watcher's OCR already made (no picture, no
+        second OCR): WhatsApp message advice (`[better_prompt] whatsapp`, off by default)
+        and the two shadow ideas (`[lab] shadow`, a week, nothing shown). Each is optional
+        and a failure to start never stops watching."""
+        if self.brain is None or self.watcher is None:
+            return
+        helpers = []
+        try:
+            from .chatadvice import ChatAdvice
+            ca = ChatAdvice(self.cfg, client=self.brain.client, ledger=self.ledger,
+                            privacy=self.privacy, emit_card=self._emit_better,
+                            paused=lambda: self.paused, limits=self._advice_limits())
+            if ca.mode != "off" and bool(self.cfg.better_prompt.enabled):
+                ca.start()
+                self.chat_advice = ca
+                helpers.append(ca)
+        except Exception:
+            log.exception("app: the WhatsApp message advice didn't start")
+        try:
+            if bool(self.cfg.lab.shadow):
+                from .lab import Lab
+                lab = Lab(self.cfg, meaning=self.brain.meaning, vault=self.vault,
+                          privacy=self.privacy, data_dir=config.DATA,
+                          paused=lambda: self.paused)
+                if lab.active():
+                    lab.start()
+                    self.lab = lab
+                    helpers.append(lab)
+        except Exception:
+            log.exception("app: the shadow lab didn't start")
+        if helpers:
+            def fan_out(moment, helpers=tuple(helpers)):
+                for h in helpers:
+                    h.offer(moment)
+            self.watcher.on_text = fan_out
 
     def _emit_better(self, card: dict) -> None:
         self.bus.card.emit(card)
@@ -671,6 +719,8 @@ class Controller:
 
     def on_open_note(self, card: dict) -> None:
         self._jot_check(card, "list opened")
+        if self.lab is not None and card.get("note_path"):
+            self.lab.note_opened(card["note_path"])
         if not card.get("note_path") and card.get("note_text"):
             ok, message = self.panel.show_note_text(card["note_text"])
         else:
@@ -721,6 +771,8 @@ class Controller:
             return
         log.info("look: %s %s %d tokens, address %s", obs.app, obs.reason, obs.tokens,
                  "read" if obs.url else "none")
+        if self.lab is not None:
+            self.lab.looked(obs)
         self.brain.submit(obs)
 
     def toggle_pause(self) -> None:
@@ -1054,9 +1106,10 @@ class Controller:
             self.watcher.join(timeout=3.0)
             if self.watcher.is_alive():
                 log.error("app: the watcher didn't stop in 3 seconds")
-        if self.better is not None:
-            self.better.stop()
-            self.better.join(timeout=3.0)
+        for helper in (self.better, self.chat_advice, self.lab):
+            if helper is not None:
+                helper.stop()
+                helper.join(timeout=3.0)
         if self.brain is not None:
             self.brain.stop()
             self.brain.join(timeout=5.0)

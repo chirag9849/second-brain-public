@@ -19,18 +19,22 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import anthropic  # noqa: E402
 import httpx  # noqa: E402
 
-from secondbrain import betterprompt, config  # noqa: E402
+from secondbrain import advice, betterprompt, config  # noqa: E402
 from secondbrain.betterprompt import BetterPrompt, claude_in_front, difference  # noqa: E402
 from secondbrain.privacy import Privacy  # noqa: E402
 from secondbrain.spend import Ledger  # noqa: E402
 
 DRAFT = ("write an email to my professor asking for an extension on the valuation "
          "assignment because i was ill last week")
-OTHER = ("summarise the attached annual report in five bullet points for a board "
-         "meeting tomorrow, focus on debt and cash flow")
+CLEAR = ("summarise the attached annual report in five bullet points for a board "
+         "meeting tomorrow, focus on debt and cash flow")      # no gap by the free check
+OTHER = ("can you help me with my resume for the consulting internship application "
+         "next week thanks")
 BETTER = ("Write a short, polite email to my professor asking for a one-week extension on "
           "the valuation assignment because I was ill last week.\nFormat: subject line and "
           "three short paragraphs.\nTone: respectful, no excuses.")
+FIXES = ["Say how long and in what format you want it", "Add the new deadline you ask for"]
+REPLY = "FIXES:\n" + "\n".join("- " + f for f in FIXES) + "\nBETTER:\n" + BETTER
 
 
 def win(exe="claude.exe", title="Claude", minimized=False):
@@ -62,7 +66,7 @@ class FakeMessages:
 
 class FakeClaude:
     def __init__(self):
-        self.calls, self.reply, self.error, self.stop = [], BETTER, None, "end_turn"
+        self.calls, self.reply, self.error, self.stop = [], REPLY, None, "end_turn"
         self.messages = FakeMessages(self)
 
 
@@ -87,6 +91,7 @@ class Base(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.cfg = config.load(self.root / f"none-{uuid.uuid4().hex}.toml")
+        self.cfg["better_prompt"]["card_gap_s"] = 0.0     # the limits have their own tests
         self.ledger = Ledger(self.root / "spend.jsonl", daily_cap_inr=25)
         self.claude = FakeClaude()
         self.vault = FakeVault()
@@ -150,7 +155,7 @@ class CardMadeTest(Base):
         self.assertIn("cost Rs ", card["where"])
         self.assertGreater(card["cost_inr"], 0)
         self.assertFalse(card["feedback"])
-        self.assertTrue(card["points"])
+        self.assertEqual(card["points"], FIXES)
         self.assertTrue(card["id"])
 
     def test_the_call_uses_the_card_model_and_his_draft_and_up_to_three_notes(self):
@@ -163,7 +168,7 @@ class CardMadeTest(Base):
         self.assertEqual(self.vault.searches[0][1], 3)
         self.assertIn("Writing to faculty 3", sent)
         self.assertNotIn("Writing to faculty 4", sent)
-        for rule in ("never invent", "their own words", "language", "goal", "format",
+        for rule in ("never invent", "own words", "language", "goal", "format",
                      "constraints"):
             self.assertIn(rule, call["system"].lower())
 
@@ -251,7 +256,8 @@ class WhenNoCardTest(Base):
         self.assert_quiet("short")
 
     def test_forty_characters_is_enough(self):
-        self.relay["text"] = "a" * 40
+        self.relay["text"] = "write a short note to my team about the plan"
+        self.assertGreaterEqual(len(self.relay["text"]), 40)
         self.assertEqual(self.tick(), "holding")
 
     def test_stale_draft(self):
@@ -389,6 +395,165 @@ class TimingTest(Base):
         self.assertEqual(self.poll(), "holding")
         self.assertEqual(self.poll(), "rate")
         self.assertEqual(len(self.claude.calls), 1)
+
+
+class AdviceTest(Base):
+    """The advice rules of 2026-12-04: what to improve, a free clear check, one card per
+    draft, limits, the block list on the window, silence reasons in the log."""
+
+    def test_card_has_at_most_three_short_fix_lines_and_copy_text(self):
+        self.claude.reply = ("FIXES:\n- one\n- two\n- three\n- four\n- " + "word " * 40 +
+                             "\nBETTER:\n" + BETTER)
+        self.make_card()
+        card = self.cards[0]
+        self.assertEqual(len(card["points"]), 3)
+        self.assertTrue(all(len(p) <= 90 for p in card["points"]))
+        self.assertEqual(card["action"]["text"], BETTER)
+        self.assertEqual(card["action"]["kind"], "copy")
+
+    def test_a_reply_without_the_form_makes_no_card(self):
+        self.claude.reply = BETTER                    # the old plain form
+        self.tick()
+        self.assertEqual(self.poll(), "failed")
+        self.assertEqual(self.cards, [])
+        self.assertEqual(len(self.rows()), 1)         # still paid, so it is in the ledger
+
+    def test_a_clear_draft_is_never_sent(self):
+        self.relay["text"] = CLEAR
+        self.tick()
+        self.assertEqual(self.poll(), "clear")
+        self.assertEqual((self.cards, self.claude.calls, self.rows()), ([], [], []))
+        self.assertEqual(self.poll(), "tried")
+
+    def test_with_the_local_check_off_a_clear_draft_goes_to_the_model(self):
+        self.setting("local_check", False)
+        self.relay["text"] = CLEAR
+        self.claude.reply = "KEEP"
+        self.tick()
+        self.assertEqual(self.poll(), "keep")
+        self.assertEqual(len(self.claude.calls), 1)
+
+    def test_the_gaps_found_go_to_the_model_as_a_hint(self):
+        self.make_card()
+        sent = self.claude.calls[0]["messages"][0]["content"]
+        self.assertIn("possible gaps", sent)
+        self.assertIn("format", sent)
+
+    def test_a_hindi_draft_is_left_to_the_model(self):
+        self.relay["text"] = ("mujhe apne professor ko ek email likhna hai jisme main extension "
+                              "maangu valuation assignment ke liye")
+        self.tick()
+        self.assertEqual(self.poll(), "card")
+
+    def test_under_eight_words_is_left_alone(self):
+        self.relay["text"] = "compose a comprehensive email regarding extensions urgently"
+        self.assertGreaterEqual(len(self.relay["text"]), 40)
+        self.assertEqual(self.tick(), "short")
+        self.assertEqual(self.claude.calls, [])
+
+    def test_once_per_draft_even_when_typing_on(self):
+        self.make_card()
+        self.relay["text"] = DRAFT + " and make it sound polite but firm, with a clear date"
+        self.assertEqual(self.poll(), "unchanged")
+        self.relay["text"] = DRAFT + " " + "and more words " * 12
+        self.assertEqual(self.poll(), "unchanged")
+        self.assertEqual(len(self.claude.calls), 1)
+
+    def test_a_keep_covers_the_draft_as_it_grows(self):
+        self.claude.reply = "KEEP"
+        self.tick()
+        self.assertEqual(self.poll(), "keep")
+        self.relay["text"] = DRAFT + " and add a thank you line at the end of the email"
+        self.assertEqual(self.poll(), "tried")
+        self.assertEqual(len(self.claude.calls), 1)
+
+    def test_a_second_card_waits_for_the_card_gap(self):
+        self.cfg["better_prompt"]["card_gap_s"] = 90.0
+        self.bp = self.make()
+        self.make_card()
+        self.relay["text"] = OTHER
+        self.now[0] += 20
+        self.assertEqual(self.tick(), "holding")
+        self.assertEqual(self.poll(), "gap")
+        self.assertEqual(len(self.claude.calls), 1)
+        self.now[0] += 90
+        self.assertEqual(self.tick(), "card")          # the draft kept holding still
+
+    def test_at_most_n_cards_an_hour(self):
+        self.cfg["better_prompt"]["max_per_hour"] = 2
+        self.bp = self.make()
+        drafts = [DRAFT, OTHER, "help me with my cover letter for the bank job"]
+        got = []
+        for d in drafts:
+            self.relay["text"] = d
+            self.now[0] += 20
+            self.tick()
+            got.append(self.poll())
+        self.assertEqual(got, ["card", "card", "hourly"])
+        self.now[0] += 3600
+        self.relay["text"] = "give me a plan to study corporate finance for eight weeks while working"
+        self.tick()
+        self.assertEqual(self.poll(), "card")
+
+    def test_a_paid_call_counts_for_the_limits_even_when_it_makes_no_card(self):
+        self.cfg["better_prompt"]["max_per_hour"] = 1
+        self.claude.reply = "KEEP"
+        self.bp = self.make()
+        self.tick()
+        self.assertEqual(self.poll(), "keep")              # a call, no card
+        self.relay["text"] = OTHER
+        self.now[0] += 20
+        self.tick()
+        self.assertEqual(self.poll(), "hourly")
+        self.assertEqual(len(self.claude.calls), 1)
+
+    def test_zero_per_hour_means_no_calls(self):
+        self.cfg["better_prompt"]["max_per_hour"] = 0
+        self.bp = self.make()
+        self.tick()
+        self.assertEqual(self.poll(), "hourly")
+        self.assertEqual(self.claude.calls, [])
+
+    def test_a_shared_limit_is_used_when_given(self):
+        shared = advice.Limits(card_gap_s=0, per_hour=1)
+        shared.record(self.now[0] - 5)                     # the WhatsApp path just called
+        self.bp = BetterPrompt(self.cfg, client=self.claude, vault=self.vault,
+                               ledger=self.ledger, privacy=Privacy(),
+                               emit_card=self.cards.append, foreground=lambda: self.front[0],
+                               fetch=lambda: dict(self.relay), clock=lambda: self.now[0],
+                               limits=shared)
+        self.tick()
+        self.assertEqual(self.poll(), "hourly")
+        self.assertEqual(self.claude.calls, [])
+
+    def test_codes_passwords_pins_and_indian_ids_in_a_draft_are_refused(self):
+        for text in ("my otp is 482913 please reply to the bank person with it right away",
+                     "login with my netbanking password hunter2 and check the balance please",
+                     "the upi pin for this account is 4821 so you can approve the payment",
+                     "my aadhaar is 1234 5678 9012 so fill the kyc form for me completely",
+                     "my pan ABCDE1234F and passport K1234567 are needed on the form today"):
+            self.relay["text"] = text
+            self.bp = self.make()
+            self.assertEqual(self.tick(), "sensitive", text)
+        self.assertEqual((self.claude.calls, self.rows()), ([], []))
+
+    def test_a_private_window_is_not_read(self):
+        self.front[0] = win("brave.exe", "Claude - Brave (Private)")
+        self.assertEqual(self.tick(), "blocked")
+        self.assertEqual(self.fetches, 0)
+
+    def test_silence_reasons_are_logged_by_change_without_the_draft(self):
+        self.relay = None
+        with self.assertLogs("secondbrain.betterprompt", level="INFO") as lg:
+            self.tick()
+            self.poll()
+            self.relay = {"text": DRAFT, "sensitive": True, "age_s": 1}
+            self.poll()
+        text = "\n".join(lg.output)
+        self.assertEqual(text.count("quiet, relay down"), 1)
+        self.assertIn("quiet, sensitive", text)
+        self.assertNotIn("professor", text)
+        self.assertEqual(self.bp.reasons["relay down"], 2)
 
 
 class RelayHttpTest(unittest.TestCase):

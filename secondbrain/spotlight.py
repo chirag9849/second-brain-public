@@ -35,7 +35,7 @@ TOUR_W = 370        # the model tour's bubble: larger type, read by people in a 
 WS_EX_TRANSPARENT = 0x00000020
 # In presenter mode the bubble shows no line from these cards: they come from his notes
 # or from what he said. Quotes are never shown in the bubble at all.
-PRIVATE_IN_BUBBLE = {"link", "saved", "heard", "search", "jot", "noted", "review", "journal", "better"}
+PRIVATE_IN_BUBBLE = {"link", "saved", "heard", "search", "jot", "noted", "review", "journal", "better", "better_msg"}
 
 BUBBLE_STYLE = """
 #bubble { background: @BUBBLE@; border: 1px solid rgba(120, 175, 255, 170);

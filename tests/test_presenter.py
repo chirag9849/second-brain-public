@@ -251,6 +251,22 @@ class PanelPresenterTest(unittest.TestCase):
         self.assertNotIn("Zara", " ".join(self.labels(self.cards["noted"])))
         self.assertNotIn("terminal growth", " ".join(self.labels(self.cards["search"])))
 
+    def test_better_message_prompt_and_recall_hide_whatever_the_config_says(self):
+        # Check M2 (2026-12-04): hidden in code, not only by the default private_kinds list.
+        self.cfg["presenter"]["private_kinds"] = []
+        panel = Panel(self.cfg, Bus())
+        try:
+            for kind in ("better", "better_msg", "recall"):
+                panel.add_card(card("x_" + kind, kind, headline="His draft text " + kind))
+            panel.set_presenter(True)
+            for c in panel._order:
+                self.assertTrue(c.body.isHidden(), c.data["kind"])
+                self.assertNotIn("His draft text", " ".join(self.labels(c)))
+            self.assertFalse(panel._is_private({"kind": "fix"}))
+        finally:
+            panel.deleteLater()
+            app.processEvents()
+
     def test_each_private_kind_says_what_is_hidden(self):
         for kind in ("heard", "search", "noted", "review", "jot", "journal", "better"):
             self.assertIn(kind, self.cfg.presenter.private_kinds)
