@@ -33,7 +33,19 @@ def main(argv: list[str] | None = None) -> int:
                          "(the screen is not captured)")
     ap.add_argument("--seconds", type=float, default=0,
                     help="close by itself after this many seconds (for tests)")
+    ap.add_argument("--forget-dismissed", action="store_true",
+                    help="forget every card he closed with X, so they may show again "
+                         "(stop Second Brain first)")
     args = ap.parse_args(argv)
+
+    if args.forget_dismissed:
+        if sys.platform == "win32" and winapi.is_running():
+            print("Stop Second Brain first: python -m secondbrain --stop")
+            return 1
+        from . import dismissed
+        done = dismissed.forget_all(config.DATA)
+        print("Forgot: " + ", ".join(done) if done else "Nothing was dismissed.")
+        return 0
 
     if sys.platform != "win32" and not args.shot:
         print("Second Brain runs on Windows only. On this system you can run the tests, "
@@ -160,8 +172,7 @@ class Controller:
         self._today_timer.timeout.connect(self._emit_today)    # a new day starts at zero
         self._today_timer.start(5 * 60 * 1000)
         self.panel.kept.connect(lambda c, on: self._jot("kept", id=c.get("id", ""), on=on))
-        self.panel.restored.connect(
-            lambda cards: self._jot("restored", ids=[c.get("id", "") for c in cards]))
+        self.panel.restored.connect(self.on_restored)
         self.bus.card.connect(self._on_card)
         from .spotlight import Spotlight
         self.spotlight = Spotlight(cfg, self.panel.font())
@@ -244,6 +255,16 @@ class Controller:
             from . import review
             threading.Thread(target=review.offer_last_day, args=(self,), name="review",
                              daemon=True).start()
+            # Spaced recall (recall.py): today's few notes worth a second look, at start
+            # and again when a new day begins while it runs. On by default (
+            # 2026-12-03); [recall] enabled = false turns it off, and then nothing runs.
+            # It waits while paused or presenting and uses the block list.
+            if (self.cfg.get("recall") or {}).get("enabled"):
+                from . import recall
+                self._recall_stop = threading.Event()
+                threading.Thread(target=recall.run, args=(self,),
+                                 kwargs={"stop": self._recall_stop}, name="recall",
+                                 daemon=True).start()
         self.bus.hint.emit(self._hint())
         code = self.qt.exec()
         self._shutdown()
@@ -656,6 +677,18 @@ class Controller:
             ok, message = self.panel.show_note(card.get("note_path", ""))
         if not ok:
             self.bus.card_result.emit(card.get("id", ""), False, message, False)
+        elif (self.cfg.get("recall") or {}).get("enabled"):
+            # Opening a note is a review for spaced recall (on by default). It reads
+            # the vault, so it runs off the Qt thread.
+            from . import recall
+            import threading
+
+            def count(path=card.get("note_path", "")):
+                try:
+                    recall.note_opened(self, path)
+                except Exception:
+                    log.exception("recall: couldn't count an opened note")
+            threading.Thread(target=count, name="recall-open", daemon=True).start()
 
     def _do_by_voice(self, which: int) -> None:
         # Cards he removed with the X or Clear are not carried out by voice.
@@ -831,6 +864,41 @@ class Controller:
                 self.on_feedback(card, how, tell_brain=False)
         self._jot("removed", ids=[c.get("id", "") for c in cards], how=how)
         log.info("app: %d card(s) %s", len(cards), how)
+        if how == "removed":
+            # Design note: "I told you after a restart, the card I dismissed stays
+            # gone." Only the X counts; Clear is not a dismissal (dismissed.py).
+            for card in cards:
+                self._dismiss(card, True)
+        recalls = [c for c in cards if c.get("kind") == "recall"]
+        if recalls and (self.cfg.get("recall") or {}).get("enabled"):
+            # [recall] dismiss_is_final (default true): the X drops the notes for good.
+            from . import recall
+            import threading
+            threading.Thread(target=lambda: [recall.card_removed(self, c, how) for c in recalls],
+                             name="recall-x", daemon=True).start()
+
+    def on_restored(self, cards: list) -> None:
+        """Bring back: the cards come back, and an X just taken back is not a dismissal."""
+        self._jot("restored", ids=[c.get("id", "") for c in cards])
+        for card in cards:
+            self._dismiss(card, False)
+        recalls = [c for c in cards if c.get("kind") == "recall"]
+        if recalls and (self.cfg.get("recall") or {}).get("enabled"):
+            from . import recall
+            import threading
+            threading.Thread(target=lambda: [recall.card_restored(self, c) for c in recalls],
+                             name="recall-back", daemon=True).start()
+
+    def _dismiss(self, card: dict, on: bool) -> None:
+        """Remember (or, after Bring back, forget) one dismissed card. Never raises."""
+        try:
+            if card.get("model_check"):
+                if self.model_check is not None:
+                    (self.model_check.dismiss if on else self.model_check.undismiss)(card)
+            elif card.get("feedback") and self.brain is not None:
+                (self.brain.dismissed if on else self.brain.undismissed)(card)
+        except Exception:
+            log.exception("app: couldn't record a dismissed card")
 
     # --- day and week in review ("also day and week in review") ---
 
@@ -976,6 +1044,8 @@ class Controller:
         self._hop_timer.stop()
         self._share_timer.stop()
         self.tour.stop()
+        if getattr(self, "_recall_stop", None) is not None:
+            self._recall_stop.set()
         boot = getattr(self, "_boot", None)
         if boot is not None:
             boot.join(timeout=20.0)     # closed while still starting: let it finish first

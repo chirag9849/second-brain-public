@@ -216,7 +216,8 @@ DEFAULTS: dict = {
         # Cards shown only as a title while presenting: what you said to a voice
         # assistant, search passages from your notes, your spoken notes ("noted") and your
         # day and week reviews. Quotes are hidden on every card.
-        "private_kinds": ["heard", "search", "jot", "noted", "review", "journal", "better"],
+        "private_kinds": ["heard", "search", "jot", "noted", "review", "journal", "better",
+                          "recall"],
         # Window titles (regular expressions) that mean "a share is on", for an app the
         # built-in list misses. Any app.
         "extra_share_titles": [],
@@ -267,6 +268,26 @@ DEFAULTS: dict = {
         "max_mb": 150.0,            # a run may grow the app by at most this much memory
         "max_area": 30000,          # used-range cells in all sheets; above it nothing is read
         "max_cells": 15000,         # typed cells; above it the workbook is skipped
+    },
+    # Spaced recall (recall.py): a few saved notes come back at growing gaps: one folded
+    # card a day with at most per_day reminder lines, related notes together. Free: no call. On by default
+    # (yes to "up to three short reminders a day"); false turns it off.
+    "recall": {
+        "enabled": True,            # on by default; false turns it off
+        "per_day": 3,               # reminders a day at most (a reminder = related notes)
+        "per_group": 3,             # notes in one reminder at most
+        "new_per_day": 1,           # notes that join the schedule a day at most
+        "ladder_days": [1, 3, 7, 16, 35],   # the gaps; opened = next gap, skipped = back one
+        "min_score": 2.0,           # the free "worth keeping" score a note needs
+        "lookback_days": 30,        # only notes read this recently join
+        "max_skips": 3,             # skipped this many times in a row: dropped
+        "skip_back": 1,             # steps down the ladder after a skip
+        "order": "late",            # due notes first: late (most overdue) | fresh | worth
+        "pull_ahead_days": 2,       # a related note due this soon may join a reminder
+        "group_overlap": 0.25,      # shared-word share that makes two notes "related"
+        "dismiss_is_final": True,   # true ("the card I dismissed stays
+                                    # gone"): a REMEMBER card's X drops its notes for good;
+                                    # false: an X'd card is a skip, back in a day or more
     },
     "vault": {
         "topics": [

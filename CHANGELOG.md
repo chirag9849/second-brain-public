@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.3.1 - 2026-12-04
+
+This release fixes one behaviour. Your `config.toml` and your notes load unchanged.
+
+Fixed:
+
+- A card you dismiss with the X stays gone after a restart. Second Brain keeps a small
+  store of dismissed cards in `data/` (at most 500 entries, kept for 365 days). A new idea
+  or card that matches a dismissed headline is dropped. A model check finding is matched by
+  the workbook path, the finding and its description, so a finding that changed may show
+  again. "Clear" does not count as a dismissal, and "Bring back" after an X undoes it.
+- `[recall] dismiss_is_final` (default `true`) controls this; `false` keeps the old
+  behaviour of skipping a card for the session only.
+- To forget every dismissed card, stop Second Brain and run
+  `python -m secondbrain --forget-dismissed`.
+
 ## v0.3.0 - 2026-12-04
 
 This release adds the model check. Your `config.toml` and your notes load unchanged.

@@ -712,6 +712,35 @@ class Vault:
             row = self._db.execute("SELECT id FROM notes WHERE url=? LIMIT 1", (canon,)).fetchone()
             return self.get(row[0]) if row else None
 
+    def find_by_path(self, path) -> Note | None:
+        """The note stored in this file (absolute or vault-relative path), from the index:
+        one row and one file read, not the whole vault."""
+        with self._lock:
+            try:
+                p = Path(path)
+                rel = (p.resolve().relative_to(self.root.resolve()) if p.is_absolute() else p).as_posix()
+            except (ValueError, OSError, TypeError):
+                return None
+            row = self._db.execute("SELECT id FROM notes WHERE path=? LIMIT 1", (rel,)).fetchone()
+            return self.get(row[0]) if row else None
+
+    def read_since(self, since: str, ids=(), kinds=()) -> list[Note]:
+        """Notes last read on or after `since` (an ISO date), plus the notes named in `ids`;
+        only the given kinds when any are given. For spaced recall: the few notes it needs,
+        not the whole vault."""
+        with self._lock:
+            sql = "SELECT id, kind FROM notes WHERE last_read >= ?"
+            rows = self._db.execute(sql, (str(since),)).fetchall()
+            want = {r[0] for r in rows if not kinds or r[1] in kinds}
+            for nid in ids or ():
+                want.add(str(nid))
+            out = []
+            for nid in sorted(want):
+                n = self.get(nid)
+                if n is not None and (not kinds or n.kind in kinds):
+                    out.append(n)
+            return out
+
     def search(self, query, *, limit: int = 5, exclude_ids: tuple[str, ...] = ()) -> list[Passage]:
         with self._lock:
             try:

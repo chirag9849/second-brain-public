@@ -29,6 +29,34 @@ from secondbrain.search import SearchBox  # noqa: E402
 from test_cost import Base, card, reply  # noqa: E402
 
 app = QApplication.instance() or QApplication([])
+
+
+class _ZeroDLL:
+    """Off Windows only: every window function answers 0 ("not done") instead of raising,
+    so the box and panel logic (rules 41 and 42) runs offscreen in a cloud chat too. On
+    Windows the real functions are used, as before."""
+
+    def __getattr__(self, name):
+        return lambda *a, **k: 0
+
+
+_PATCHES = []
+if sys.platform != "win32":
+    _PATCHES = [mock.patch.object(winapi, "user32", _ZeroDLL()),
+                mock.patch.object(winapi, "foreground", lambda: None),
+                mock.patch.object(winapi, "in_screen_shares", lambda *a, **k: True),
+                mock.patch.object(winapi, "make_companion", lambda *a, **k: []),
+                mock.patch.object(winapi, "frosted_glass", lambda *a, **k: False),
+                mock.patch.object(winapi, "keep_on_top", lambda *a, **k: None),
+                mock.patch.object(winapi, "window_rect", lambda *a, **k: None),
+                mock.patch.object(winapi, "set_window_rect", lambda *a, **k: None)]
+
+
+def setUpModule():
+    for p in _PATCHES:
+        p.start()
+
+
 TIP, WARN = chr(0x1F4A1), chr(0x26A0) + chr(0xFE0F)
 
 
@@ -44,7 +72,6 @@ def click_away(box, to=None):
     del box.isActiveWindow
 
 
-@unittest.skipUnless(sys.platform == "win32", "calls Win32 window functions (SetWindowDisplayAffinity, SetWindowPos)")
 class BoxStaysTest(unittest.TestCase):
     def setUp(self):
         p = mock.patch.object(winapi, "foreground", lambda: None)
@@ -99,7 +126,6 @@ class BoxStaysTest(unittest.TestCase):
         self.assertIsNone(search.send_btn)
 
 
-@unittest.skipUnless(sys.platform == "win32", "calls Win32 window functions (SetWindowDisplayAffinity, SetWindowPos)")
 class PanelWaitingTest(unittest.TestCase):
     def setUp(self):
         p = mock.patch.object(winapi, "foreground", lambda: None)
@@ -302,3 +328,5 @@ def tearDownModule():
         w.deleteLater()
     app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     app.processEvents()
+    for p in reversed(_PATCHES):
+        p.stop()

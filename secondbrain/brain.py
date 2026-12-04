@@ -27,7 +27,7 @@ import uuid
 from collections import deque
 from pathlib import Path
 
-from . import actions, capture, context, marks
+from . import actions, capture, context, dismissed, marks
 from . import savings
 
 log = logging.getLogger("secondbrain.brain")
@@ -449,6 +449,10 @@ class Brain(threading.Thread):
         self._last_card = float("-inf")
         self._quiet_until: dict[str, float] = {}
         self._muted: set[str] = self._load_muted()
+        # Headlines of cards he closed with X, kept across restarts (
+        # "the card I dismissed stays gone"); the card gate drops a card that reads like one.
+        # (No new string literal here: test_owner_prompts pins every literal in this file.)
+        self._dismissed = dismissed.cards_store(self.data_dir)
         self._article_key = None
         self._article_note = None
         self._fetch_tried = False
@@ -507,6 +511,15 @@ class Brain(threading.Thread):
         elif verdict == "not now" and app:
             minutes = float(self.cfg.suggest.quiet_after_not_now_min)
             self._quiet_until[app] = self.clock() + minutes * 60
+
+    def dismissed(self, card: dict) -> None:
+        """He closed this card with X: its headline is kept (bounded, in data/) so a card
+        that reads like it is never shown again, also after a restart."""
+        self._dismissed.add(dismissed.card_key(card))
+
+    def undismissed(self, card: dict) -> None:
+        """Bring back right after the X: not a dismissal after all."""
+        self._dismissed.remove(dismissed.card_key(card))
 
     def stop(self) -> None:
         self._halt.set()
@@ -860,6 +873,8 @@ class Brain(threading.Thread):
         weak = ""
         if idea and too_similar(idea, self._shown, similar):
             idea, why_not = "", "idea already shown"
+        elif idea and too_similar(idea, self._dismissed.keys(), similar):
+            idea, why_not = dismissed.GATE_DROP
         elif idea and too_similar(idea, self._turned_down, similar):
             idea, why_not = "", "idea declined before"
         elif idea and strength < int(cost.min_idea_strength):
@@ -1169,6 +1184,10 @@ class Brain(threading.Thread):
             kind = "check"
         if not question and too_similar(headline + ": " + marks.plain(" ".join(points)),
                                         self._shown, float(self.cfg.suggest.similar)):
+            return None
+        if not question and too_similar(headline, self._dismissed.keys(),
+                                        float(self.cfg.suggest.similar)):
+            log.info("brain: a card like one he dismissed was dropped")
             return None
         card = {"type": kind, "headline": headline, "points": points,
                 "why": marks.plain(out["why"]).strip(), "priority": out["priority"]}

@@ -128,6 +128,27 @@ class PanelNoteTest(unittest.TestCase):
         self.panel.layout().invalidate()
         self.assertLessEqual(self.panel.minimumSizeHint().width(), int(self.cfg.panel.width))
 
+    def test_a_remember_card_opens_its_note_inside_the_panel(self):
+        # Spaced recall (rule 41 path): the REMEMBER card's Open asks for the note by its
+        # path, and the panel shows it in place of the cards.
+        from datetime import date
+        from secondbrain import recall
+        it = recall.Item(id="n1", title="Bond yields", key_points=["Yields fell"],
+                         first_read=date(2026, 3, 1), path=str(self.note))
+        card = recall.card([recall.Group(it)], date(2026, 3, 2))
+        asked = []
+        self.panel.open_note.connect(asked.append)
+        self.panel.add_card(card)
+        app.processEvents()
+        from PySide6.QtWidgets import QPushButton
+        opens = [b for b in self.panel.findChildren(QPushButton) if b.text() == "Open"]
+        self.assertEqual(len(opens), 1)
+        opens[0].click()
+        self.assertEqual(asked[-1]["note_path"], str(self.note))
+        ok, _ = self.panel.show_note(asked[-1]["note_path"])
+        self.assertTrue(ok)
+        self.assertEqual(self.open_and_showing(), (True, False))
+
 
 if __name__ == "__main__":
     unittest.main()

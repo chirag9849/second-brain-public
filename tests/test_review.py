@@ -581,6 +581,8 @@ class ControllerHooksTest(unittest.TestCase):
                                     _point_at=lambda card, by_hand: None,
                                     spotlight=SimpleNamespace(card=None))
         self.fake._jot = lambda t, **f: Controller._jot(self.fake, t, **f)
+        self.fake._dismiss = lambda card, on: Controller._dismiss(self.fake, card, on)
+        self.fake.brain = self.fake.model_check = None    # dismissals: tests/test_dismissed.py
 
     def tearDown(self):
         self.tmp.cleanup()

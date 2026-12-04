@@ -2119,8 +2119,14 @@ class Runner:
     SLOW_FACTOR = 3.0
 
     def __init__(self, cfg_section, *, emit, read=None, locate=None, clock=time.monotonic,
-                 privacy=None, peek=None, ready=None):
+                 privacy=None, peek=None, ready=None, dismissed=None):
         self.cfg = cfg_section
+        # Findings he closed with X, as fingerprints, kept across restarts when the app
+        # gives a store in data/ ("the card I dismissed stays gone").
+        if dismissed is None:
+            from .dismissed import Store
+            dismissed = Store(None)
+        self.dismissed = dismissed
         self.emit = emit
         self.read = read or _read_live_default
         # Without a peek (tests that give only a read) the block list runs after the read.
@@ -2145,6 +2151,19 @@ class Runner:
         self.last_findings: list[Finding] = []
 
     # --- called on the watcher's thread ---
+
+    def dismiss(self, card: dict) -> None:
+        """He closed a finding's card with X: never show it again for that workbook,
+        also after a restart (until the finding's description changes)."""
+        fp = (card.get("model_check") or {}).get("fp")
+        if fp:
+            self.dismissed.add(fp)
+
+    def undismiss(self, card: dict) -> None:
+        """Bring back right after the X takes the dismissal back."""
+        fp = (card.get("model_check") or {}).get("fp")
+        if fp:
+            self.dismissed.remove(fp)
 
     def changed(self, hwnd=None) -> None:
         if self.muted:
@@ -2328,7 +2347,8 @@ class Runner:
         min_sev = SEVERITY.get(str(self.cfg.get("min_severity", "medium")), 2.0)
         shown = self._shown[path]
         fresh = [f for f in findings if SEVERITY[f.severity] >= min_sev
-                 and f.key not in shown]
+                 and f.key not in shown
+                 and not self.dismissed.has(finding_fp(path, f))]
         log.info("model check: %s; %d new", summary(findings) or "nothing found", len(fresh))
         if not fresh:
             return []
@@ -2341,6 +2361,7 @@ class Runner:
             if hwnd is not None:
                 c["hwnd"] = hwnd
             c["_path"] = path
+            c["model_check"]["fp"] = finding_fp(path, f)
             cards.append(c)
         with self._lock:
             self._outbox.extend(cards)
@@ -2389,6 +2410,15 @@ def _peek_live_default():
     return _com(peek_live)
 
 
+def finding_fp(path: str, f: Finding) -> str:
+    """What makes two findings "the same" for a dismissal: the same workbook (its full
+    path, lower case), the same finding key (check, kind, sheet, cells) and the same
+    description (`what`, which names what the cells hold). A finding whose cells changed
+    so that its description changed is new and may show again. Only this hash is kept."""
+    raw = "|".join((str(path or "").strip().lower(), str(f.key), str(f.what)))
+    return hashlib.blake2b(raw.encode("utf-8", "replace"), digest_size=12).hexdigest()
+
+
 def _locate_default(path, cell, sheet):
     from .tour import cell_on_screen
     return cell_on_screen(path, cell, sheet)
@@ -2400,7 +2430,9 @@ def attach(cfg, watcher, emit):
     sec = _section(cfg)
     if not bool(sec.get("enabled", False)):
         return None
-    runner = Runner(sec, emit=emit, privacy=getattr(watcher, "privacy", None))
+    from . import config, dismissed
+    runner = Runner(sec, emit=emit, privacy=getattr(watcher, "privacy", None),
+                    dismissed=dismissed.Store(config.DATA / dismissed.FINDINGS_FILE))
     if watcher is not None:
         watcher.on_excel = runner.changed
         watcher.on_excel_due = runner.due

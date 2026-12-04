@@ -48,6 +48,7 @@ KINDS = {
     "review": ("REVIEW", "#b5e655"),       # day and week in review (review.py)
     "tour": ("MODEL TOUR", "#ffb86b"),     # walking through the model (tour.py)
     "better": ("BETTER PROMPT", "#ffd479"),    # the draft he is typing in Claude (2026-11-28)
+    "recall": ("REMEMBER", "#9ee6c9"),     # spaced recall (recall.py), on by default
 }
 
 # @PANEL@ and @CARD@ are filled in from the settings: the backgrounds are see-through
@@ -156,7 +157,8 @@ VEILS = {"heard": "What you said is hidden while you present",
          "jot": "Your note is hidden while you present",
          "review": "Your review is hidden while you present",
          "journal": "Your review is hidden while you present",
-         "better": "Your prompt is hidden while you present"}
+         "better": "Your prompt is hidden while you present",
+         "recall": "Your notes are hidden while you present"}
 
 
 def presenter_style(scale: float) -> str:

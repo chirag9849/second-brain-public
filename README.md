@@ -17,7 +17,7 @@ and needs your own API key.
 *A made-up example, drawn by `scripts/readme_image.py` from the app's own panel code with
 its sample cards. The frosted glass is imitated. No real screen was captured.*
 
-> Early version (v0.3.0). It was built for one person's daily use and is being opened up.
+> Early version (v0.3.1). It was built for one person's daily use and is being opened up.
 > Expect rough edges.
 
 ## Who it is for
