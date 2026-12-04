@@ -185,6 +185,11 @@ class Watcher(threading.Thread):
                              line_seen=float(g.line_seen))
         self.read_text = ocr.read                   # fakes replace these in tests
         self.excel_print = excel_fingerprint
+        # The local model check (modelcheck.attach sets this only when it is on):
+        # called with Excel's window when its cell fingerprint changes. None = off.
+        self.on_excel = None
+        self.on_excel_due = None        # the check's trailing recheck, once per tick
+        self._excel_last: dict = {}
         gm = _section(cfg, "games")
         self.games = (GameCheck(extra=gm.extra, never=gm.never, interval_s=gm.interval_s,
                                 hold_s=gm.hold_s) if gm.check else None)
@@ -297,6 +302,11 @@ class Watcher(threading.Thread):
                 log.info("watcher: not looking (%s)", verdict.rule)
             self.pacer.reset()
             return self._say("blocked", f"Not looking: {verdict.reason}")
+        if self.on_excel_due is not None and win.exe == "excel.exe":
+            try:
+                self.on_excel_due(win.hwnd)
+            except Exception:
+                log.warning("model check: the recheck failed", exc_info=True)
         title_l = win.title.lower()
         if win.exe in self._skip_apps or any(t in title_l for t in self._skip_titles):
             self.pacer.reset()
@@ -413,10 +423,15 @@ class Watcher(threading.Thread):
                 self._say("blocked", self._held[1])
                 return False, None
         self._held = None
+        fp = _NO_PRINT
+        if self.on_excel is not None and win.exe == "excel.exe":
+            fp = self.excel_print(win.hwnd)
+            self._excel_changed(win.hwnd, fp)
         if not g.on:
             return True, text
-        fp = None
-        if g.excel_cells and win.exe == "excel.exe":
+        if not (g.excel_cells and win.exe == "excel.exe"):
+            fp = None
+        elif fp is _NO_PRINT:
             fp = self.excel_print(win.hwnd)
         lines = [line.text for line in text.lines] if text is not None else None
         d = self.gate.decide(key, lines=lines, thumb=small, excel=fp)
@@ -429,6 +444,21 @@ class Watcher(threading.Thread):
         if d.look:
             self.gate.record(key, lines=lines, thumb=small, excel=fp)
         return d.look, text
+
+
+    def _excel_changed(self, hwnd, fp) -> None:
+        """Hands Excel's window to the model check when its cells changed. The check runs
+        on its own thread; a failure here never stops the look."""
+        if fp is None or self._excel_last.get(hwnd) == fp:
+            return
+        self._excel_last[hwnd] = fp
+        try:
+            self.on_excel(hwnd)
+        except Exception:
+            log.warning("model check: could not start", exc_info=True)
+
+
+_NO_PRINT = object()
 
 
 def blank_out(img, rect, cover, fill=(24, 28, 36)):

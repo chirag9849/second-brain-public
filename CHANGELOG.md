@@ -1,5 +1,33 @@
 # Changelog
 
+## v0.3.0 - 2026-12-04
+
+This release adds the model check. Your `config.toml` and your notes load unchanged.
+
+New:
+
+- Model check: a free, local check of the Excel model in front (`secondbrain\modelcheck.py`
+  and `secondbrain\modelcalc.py`). When the workbook's cells change, it reads its formulas
+  and values and looks for common mistakes in valuation, three-statement, buyout and budget
+  models: numbers typed into formulas, pattern breaks, sums that leave out or double-count
+  a line, pasted values, circular references without a switch, balance sheet, cash and
+  retained earnings checks, signs and units, references to blanks, text, other files or
+  hidden places, rates from the wrong year, terminal growth at or above the discount rate,
+  and inputs never used. At most three new findings become cards per run; "Show all" opens
+  the full list. No call to Claude and nothing is sent; it never changes a cell.
+- On by default. `[model_check] enabled = false` in `config.toml` turns it off, and "Never
+  for this app" on one of its cards turns it off until the next start.
+- Limits keep it light on large workbooks: a hard time and memory allowance per run, a
+  size cap checked before anything is read, and a workbook is checked at most every 20
+  seconds (a change inside that gap is checked when it ends). Excel is only read while it
+  is ready, never during a cell edit or a dialog.
+- Privacy: the block list is checked on the workbook's name and path before any read. The
+  activity journal keeps ids, counts and a file-name fingerprint only. In presenter mode
+  its cards show as titles only.
+- Scripts: `scripts\make_model_tests.py` makes made-up test workbooks,
+  `scripts\eval_modelcheck.py` and `scripts\stress_modelcheck.py` measure the check on
+  them, and `scripts\modelcheck_week.py` counts what happened to its cards from the journal.
+
 ## v0.2.1 - 2026-12-03
 
 This release fixes bugs and closes privacy gaps. Your `config.toml` and your notes load

@@ -161,11 +161,14 @@ class _Bubble(QWidget):
             self._fill_tour(card, top, on_next, on_close)
             return
         self.box.addLayout(top)
-        self.box.addWidget(_plain(card.get("headline", ""), "headline"))
+        hidden = presenter and bool(card.get("model_check"))
+        self.box.addWidget(_plain("Hidden while you present" if hidden
+                                  else card.get("headline", ""), "headline"))
         action = card.get("action")
         if action:
             self.box.addWidget(_plain(actions.describe(action), "change"))
-        elif card.get("points") and not (presenter and card.get("kind") in PRIVATE_IN_BUBBLE):
+        elif card.get("points") and not (presenter and (card.get("kind") in PRIVATE_IN_BUBBLE
+                                                      or card.get("model_check"))):
             colour = KINDS.get(card.get("kind", "fix"), ("", "#4da2ff"))[1]
             self.box.addWidget(_rich(marks.first_line(card["points"]), "point", colour))
         row = QHBoxLayout()

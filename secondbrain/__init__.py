@@ -2,4 +2,4 @@
 and suggests as you go. It changes nothing on the PC except through secondbrain.actions,
 and only when you click Implement."""
 
-__version__ = "0.2.1"
+__version__ = "0.3.0"

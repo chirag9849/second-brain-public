@@ -141,7 +141,7 @@ class Controller:
         self.panel.feedback.connect(self.on_feedback)
         self.panel.implement.connect(self.on_implement)
         self.panel.undo.connect(self.on_undo)
-        self.panel.show_me.connect(lambda card: self._point_at(card, by_hand=True))
+        self.panel.show_me.connect(lambda card: self._show_me(card))
         self.panel.open_note.connect(self.on_open_note)
         self.panel.removed.connect(self.on_removed)
         self.panel.search_requested.connect(self.on_search)
@@ -175,6 +175,7 @@ class Controller:
         self.tray = tray_icon(self.qt, self.panel)
         self.paused = False
         self.watcher = None
+        self.model_check = None
         self.ledger = None
         self.privacy = None
         self.brain = None
@@ -306,6 +307,10 @@ class Controller:
                                on_status=self.bus.status.emit,
                                over_cap=(self.ledger.over_cap if self.ledger else lambda: False))
         self.watcher.own_rects = self.panel.own_rects     # never photograph our own panel
+        # The local Excel model check: free, read-only, on unless [model_check] enabled =
+        # false. Its cards use the watcher's block list and wait while Second Brain is paused.
+        from . import modelcheck
+        self.model_check = modelcheck.attach(self.cfg, self.watcher, self._check_card)
         if self.brain is not None:                        # no paid look scrolling a saved page
             self.watcher.page_saved = self.brain.is_saved_page
         self.watcher.start()
@@ -449,6 +454,11 @@ class Controller:
     def _screen_number(self, monitor: int) -> int:
         return next((m["number"] for m in self._screens if m["handle"] == monitor), 0)
 
+    def _check_card(self, card: dict) -> None:
+        """A model check card, from its worker thread. Nothing while paused."""
+        if not self.paused:
+            self.bus.card.emit(card)
+
     def _on_card(self, card: dict) -> None:
         if not card.get("id"):
             return
@@ -461,6 +471,15 @@ class Controller:
             if saved:
                 self._jot("saved", **saved)
         self._point_at(card, by_hand=False)
+
+    def _show_me(self, card: dict) -> None:
+        self._jot_check(card, "show me")
+        self._point_at(card, by_hand=True)
+
+    def _jot_check(self, card: dict, verdict: str) -> None:
+        """What he did with a model check card (ids only; the card line has the numbers)."""
+        if card.get("model_check"):
+            self._jot("action", id=card.get("id", ""), kind=card.get("kind"), verdict=verdict)
 
     def _point_at(self, card: dict, *, by_hand: bool) -> None:
         """Show the ring, arrow and bubble on the screen he is working on. By itself only
@@ -630,7 +649,11 @@ class Controller:
         threading.Thread(target=work, name="action", daemon=True).start()
 
     def on_open_note(self, card: dict) -> None:
-        ok, message = self.panel.show_note(card.get("note_path", ""))
+        self._jot_check(card, "list opened")
+        if not card.get("note_path") and card.get("note_text"):
+            ok, message = self.panel.show_note_text(card["note_text"])
+        else:
+            ok, message = self.panel.show_note(card.get("note_path", ""))
         if not ok:
             self.bus.card_result.emit(card.get("id", ""), False, message, False)
 
@@ -692,7 +715,13 @@ class Controller:
             log.exception("app: couldn't save the feedback")
         if verdict not in ("removed", "cleared"):       # those are journalled by on_removed
             self._jot("action", id=card.get("id", ""), kind=card.get("kind"), verdict=verdict)
-        if tell_brain and self.brain is not None:
+        if card.get("model_check"):
+            # A free card: its buttons never quiet the paid looks. "Never for this app"
+            # switches the check off until Second Brain restarts (config.toml keeps it).
+            if verdict == "never here" and self.model_check is not None:
+                self.model_check.muted = True
+                log.info("app: model check muted until restart (user's choice)")
+        elif tell_brain and self.brain is not None:
             self.brain.feedback(card, verdict)
 
     def on_search(self, query: str) -> None:

@@ -57,6 +57,15 @@ allow_sites = []
 # More settings (min_chars, min_change, wait_s, min_gap_s, max_notes) are in config.py.
 enabled = false       # set true if you run Relay
 
+[model_check]
+# A free, local check of the Excel model in front: typed numbers in formulas, broken
+# patterns, sums, pasted values, circles, balance checks, signs and units, bad
+# references, timing and inputs. No call to Claude; it never changes a cell. When the
+# workbook's cells change, it shows at most 3 new findings as CHECK cards ("Show all"
+# lists every one). More settings (max_cards, min_severity, min_gap_s, budget_s) are in
+# config.py.
+enabled = true         # on by default; set false to turn the check off
+
 [owner]
 # One or two lines about you and your work. They are sent with each look so suggestions
 # fit you. Leave empty to send nothing about you.

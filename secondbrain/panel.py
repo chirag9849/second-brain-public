@@ -472,6 +472,9 @@ class Card(QFrame):
         if data.get("note_path"):
             buttons.addWidget(_button("Open note", "second",
                                       lambda: self.open_note.emit(self.data)))
+        elif data.get("note_text"):         # the model check's full list (modelcheck.py)
+            buttons.addWidget(_button(str(data.get("note_label") or "Show all"), "second",
+                                      lambda: self.open_note.emit(self.data)))
         if buttons.count():
             buttons.addStretch(1)
             box.addLayout(buttons)
@@ -899,7 +902,9 @@ class Panel(QWidget):
             self.set_status("paused", "Paused")
 
     def _is_private(self, data: dict) -> bool:
-        return data.get("kind") in set(self.cfg.presenter.private_kinds)
+        # The model check's cards quote his model's labels and cells: a title only.
+        return (data.get("kind") in set(self.cfg.presenter.private_kinds)
+                or bool(data.get("model_check")))
 
     def set_presenter(self, on: bool) -> None:
         """Presenter mode (presenter.py): larger text, a PRESENTING badge in place of the
@@ -977,6 +982,19 @@ class Panel(QWidget):
             return False, "I couldn't read that note."
         self._new_behind_note = 0
         self.note_view.load(raw)
+        self.scroll.hide()
+        self.note_view.show()
+        return True, ""
+
+    def show_note_text(self, raw: str) -> tuple[bool, str]:
+        """Show text made in memory (the model check's full list) like a note. Escaped by
+        the note view, as a saved note is."""
+        if self.presenter:
+            return False, "Notes stay closed while you present."
+        if not raw:
+            return False, "There is nothing to show."
+        self._new_behind_note = 0
+        self.note_view.load(str(raw))
         self.scroll.hide()
         self.note_view.show()
         return True, ""

@@ -255,6 +255,19 @@ DEFAULTS: dict = {
         "excerpt_chars": 700,       # how much of the screen text a note keeps
         "excel_cell": True,         # in Excel: workbook, sheet and selected cell (read only)
     },
+    # The local Excel model check (modelcheck.py): free, no call to Claude, never changes
+    # a cell. When Excel is in front and its cells change, a worker thread reads the
+    # workbook and shows the most important findings as CHECK cards.
+    "model_check": {
+        "enabled": True,            # on by default; false turns it off
+        "max_cards": 3,             # new findings shown per run; "Show all" lists the rest
+        "min_severity": "medium",   # low | medium | high: the least a card needs
+        "min_gap_s": 20.0,          # a workbook is checked at most this often
+        "budget_s": 6.0,            # hard limit for a whole run (model build included)
+        "max_mb": 150.0,            # a run may grow the app by at most this much memory
+        "max_area": 30000,          # used-range cells in all sheets; above it nothing is read
+        "max_cells": 15000,         # typed cells; above it the workbook is skipped
+    },
     "vault": {
         "topics": [
             "AI and agents",

@@ -17,7 +17,7 @@ and needs your own API key.
 *A made-up example, drawn by `scripts/readme_image.py` from the app's own panel code with
 its sample cards. The frosted glass is imitated. No real screen was captured.*
 
-> Early version (v0.2.1). It was built for one person's daily use and is being opened up.
+> Early version (v0.3.0). It was built for one person's daily use and is being opened up.
 > Expect rough edges.
 
 ## Who it is for
@@ -52,6 +52,13 @@ its sample cards. The frosted glass is imitated. No real screen was captured.*
 - Presenter mode: bigger text and private cards shown as titles only while you share
   your screen. Can switch on by itself when Zoom, Teams or Meet is sharing.
 - Model tour: the pointer walks through the key cells of the Excel sheet in front.
+- Model check: a free, local check of the Excel model in front. When its cells change, it
+  looks for common modelling mistakes (a number typed into a formula, a cell that breaks
+  its row's pattern, a total that leaves out a line, a balance sheet that does not balance,
+  a rate typed as 8 instead of 8%, a circular reference with no switch, and more) and shows
+  at most three new findings as cards, with "Show all" for the full list. No call to
+  Claude, and it never changes a cell. On by default; `[model_check] enabled = false`
+  turns it off.
 - A read-only MCP connector so Claude chats and Claude Code can search your notes. MCP
   (Model Context Protocol) is the standard way Claude apps call local tools.
 - A "Better prompt" card for the prompt you are typing into Claude (optional, needs a
@@ -187,6 +194,9 @@ Worth setting first:
 - `[models]`: which Claude model does what.
 - `[privacy]`: add your own apps, sites and window titles to the block list.
 - `[better_prompt] enabled`: off in the example; set it to `true` if you run Relay.
+- `[model_check] enabled`: the free Excel model check, on by default. Its limits (how often
+  a workbook is checked, how large a workbook it reads, how long a run may take) are in
+  `secondbrain\config.py`.
 
 ## Cost
 
@@ -211,7 +221,7 @@ daily cap.
 .venv\Scripts\python scripts\spend_report.py
 ```
 
-The free parts are the local gate, search, and the MCP connector.
+The free parts are the local gate, search, the Excel model check, and the MCP connector.
 
 ## Privacy
 
@@ -256,6 +266,11 @@ Stays on your PC:
 - Your notes (`vault\`), the logs, the spend ledger, the activity journal file and the
   voice assistant file (`data\`). Both folders are git-ignored.
 - Search and meaning vectors: computed locally.
+- The Excel model check: it reads the workbook in front on your PC and sends nothing. The
+  block list is checked on the workbook's name and path before anything is read. The
+  activity journal keeps only which check fired, how severe it was, a short fingerprint
+  of the file name (never the name) and which button you pressed. Its cards show as
+  titles only in presenter mode.
 - The MCP connector sends nothing anywhere except to the Claude chat that asked it a
   question, and only for what that question found.
 
@@ -319,7 +334,7 @@ python -m unittest discover -s tests
 ```
 
 `requirements-cloud.txt` holds the same packages minus the Windows-only ones, pinned to the
-tested versions. The suite has about 770 tests and takes about a minute. On Linux about 37 are
+tested versions. The suite has about 830 tests and takes about a minute. On Linux about 37 are
 skipped, because they call Windows itself (window functions, COM, OCR). The Qt tests run
 offscreen, so they need no display (on a bare Linux server they need the `libEGL` system
 library). Lines such as "This plugin does not support raise()" and a few warnings in the

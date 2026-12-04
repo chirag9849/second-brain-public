@@ -195,6 +195,12 @@ def card_line(card: dict) -> dict:
     kind = str(card.get("kind") or "")
     out = {"id": str(card.get("id") or ""), "kind": kind,
            "app": _clip(card.get("app"), 60)}
+    mc = card.get("model_check")
+    if isinstance(mc, dict):
+        # The model check's card: ids and numbers only. The headline names a label from
+        # his model, so it is never kept.
+        out["model_check"] = {k: _clip(mc.get(k), 24) for k in ("check", "severity", "key", "wb")}
+        return out
     if kind in HEADLINE_KINDS:
         out["headline"] = _clip(card.get("headline") or card.get("text"), 160)
     return out
