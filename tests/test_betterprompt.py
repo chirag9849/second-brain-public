@@ -216,6 +216,25 @@ class CardMadeTest(Base):
         self.assertEqual(self.poll(), "tried")
         self.assertEqual((self.cards, len(self.claude.calls)), ([], 1))
 
+    def test_a_model_that_always_thinks_is_asked_again_with_room(self):
+        calls, create = [], self.claude.messages.create
+        req = httpx.Request("POST", "http://x")
+
+        def refuses_once(**kw):
+            calls.append(kw)
+            if "thinking" in kw:
+                raise anthropic.BadRequestError("thinking.type: disabled is not supported",
+                                                response=httpx.Response(400, request=req),
+                                                body=None)
+            return create(**kw)
+
+        self.claude.messages.create = refuses_once
+        self.make_card()
+        self.assertEqual(len(calls), 2)
+        self.assertGreater(calls[1]["max_tokens"], calls[0]["max_tokens"])
+        self.assertEqual(calls[1]["output_config"], {"effort": "low"})
+        self.assertNotIn("output_config", calls[0])             # the Haiku call is unchanged
+
     def test_a_refused_key_stops_the_feature_for_the_run(self):
         req = httpx.Request("POST", "http://x")
         self.claude.error = anthropic.AuthenticationError(

@@ -17,6 +17,7 @@ import sqlite3
 import threading
 import time
 import unicodedata
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -149,11 +150,24 @@ def _note_id(canon: str | None, title: str) -> str:
     if canon:
         key = canon
     else:
-        slug = slugify(title)
-        # A title with no ASCII letters (Hindi, for example) has an empty slug.
-        # Key it on the folded title instead so such notes do not all collide.
-        key = "title:" + (slug if slug else " ".join(title.casefold().split()))
+        # The slug names a file: ASCII only and 60 characters at most. Where it leaves
+        # something out ("... Capital Structure Part 1" and "Part 2", or two Hindi titles
+        # that share the word GDP) the whole folded title is the key, or the two would be
+        # one note.
+        folded = " ".join(title.casefold().split())
+        key = "title:" + (folded if _slug_loses(title) else slugify(title))
     return hashlib.sha1(key.encode("utf-8")).hexdigest()[:12]
+
+
+def _slug_loses(title: str) -> bool:
+    plain = unicodedata.normalize("NFKD", title or "")
+    return len(slugify(title)) >= 60 or not slugify(title) or any(
+        ord(ch) > 127 and unicodedata.category(ch)[0] in "LN" for ch in plain)
+
+
+def _old_title_id(title: str) -> str:
+    """The id a note without an address got before 2026-12-22 (from the cut slug)."""
+    return hashlib.sha1(("title:" + slugify(title)).encode("utf-8")).hexdigest()[:12]
 
 
 def _file_slug(title: str, nid: str) -> str:
@@ -199,6 +213,15 @@ def _words(n: str) -> frozenset:
     return frozenset(re.findall(r"\w+", n))
 
 
+def _same_numbers(a: str, b: str) -> bool:
+    """Two paragraphs that read alike but give other figures ("Rs 1,240 crore in March",
+    "Rs 1,385 crore in June") are two facts. One figure apart in a long paragraph is taken
+    for a misread digit."""
+    x, y = (Counter(re.sub(r"[.,]", "", m) for m in re.findall(r"\d[\d.,]*", t)) for t in (a, b))
+    apart = max(sum((x - y).values()), sum((y - x).values()))
+    return apart == 0 or (apart == 1 and min(len(a.split()), len(b.split())) >= _WORDS_MIN)
+
+
 def _is_known(n: str, norms: list[str], normset: set[str], words: list | None = None) -> bool:
     if n in normset:
         return True
@@ -217,7 +240,8 @@ def _is_known(n: str, norms: list[str], normset: set[str], words: list | None = 
             if fewer >= _WORDS_MIN and len(mine & theirs) < _WORDS_SHARED * fewer:
                 continue
         sm = difflib.SequenceMatcher(None, n, e, autojunk=False)
-        if sm.real_quick_ratio() >= SIMILAR and sm.quick_ratio() >= SIMILAR and sm.ratio() >= SIMILAR:
+        if (sm.real_quick_ratio() >= SIMILAR and sm.quick_ratio() >= SIMILAR
+                and sm.ratio() >= SIMILAR and _same_numbers(n, e)):
             return True
     return False
 
@@ -231,6 +255,14 @@ def _merge_paragraphs(existing: list[str], new: list[str]) -> tuple[list[str], i
     for p in new:
         n = _norm(p)
         if not n or _is_known(n, norms, normset, words):
+            continue
+        cut = next((i for i, e in enumerate(norms) if len(e) >= 40 and n.startswith(e)), None)
+        if cut is not None:
+            # The bottom of the last screen cut this paragraph short; now it is whole.
+            normset.discard(norms[cut])
+            result[cut], norms[cut], words[cut] = p, n, _words(n)
+            normset.add(n)
+            added += 1
             continue
         result.append(p)
         norms.append(n)
@@ -325,6 +357,11 @@ def _keep_term(t: str) -> bool:
     return t not in _STOP and (len(t) > 1 or t.isdigit()) and len(t) <= 64
 
 
+# "M&A", "R&D", "S&P", "P/E", "D/E": letters that mean nothing apart, and which the index
+# holds as neighbouring one-letter words.
+_LETTERS = re.compile(r"(?<!\w)[^\W\d_](?:\s?[&/]\s?[^\W\d_])+(?!\w)")
+
+
 def build_match(query) -> str:
     """Build a safe FTS5 MATCH string. Every term is quoted and OR-ed."""
     if isinstance(query, str):
@@ -349,6 +386,10 @@ def build_match(query) -> str:
         if item is None:
             continue
         toks = _tokens(str(item)[:5000])
+        joined = [_tokens(m) for m in _LETTERS.findall(str(item)[:5000])]
+        if not phrases or not any(_keep_term(t) for t in toks):
+            for letters in joined:
+                add(" ".join(letters))
         if not phrases or len(toks) == 1:
             for t in toks:
                 if _keep_term(t):
@@ -570,6 +611,12 @@ class Vault:
             ents = list(dict.fromkeys(_clean_line(e) for e in (entities or []) if _clean_line(e)))
             source = _clean_line(source) or "fetched"
             parsed = self._load(nid)
+            if parsed is None and canon is None and _slug_loses(title):
+                # A note saved under the old, shorter key: the same note only when its
+                # title is the same.
+                old = self._load(_old_title_id(title))
+                if old is not None and old.note.title.casefold() == title.casefold():
+                    parsed = old
             if parsed is not None:
                 note, extras = parsed.note, parsed.extras
                 old_topic = note.topic
@@ -803,11 +850,18 @@ class Vault:
     # lever 7). Read-only views of the index; nothing here changes a note.
 
     def chunk_signature(self) -> tuple:
-        """Changes whenever a passage is added, removed or rewritten. Cheap."""
+        """Changes whenever a passage is added, removed or rewritten. Cheap.
+
+        The count and the highest row alone missed a rewrite of the newest note (its rows
+        come back under the same numbers), which is the page being read from the screen:
+        its new text never reached the meaning search. `total_changes` counts this
+        connection's writes, `data_version` those of another program."""
         with self._lock:
             try:
-                return tuple(self._db.execute(
-                    "SELECT COUNT(*), COALESCE(MAX(rowid), 0) FROM chunks").fetchone())
+                count, last = self._db.execute(
+                    "SELECT COUNT(*), COALESCE(MAX(rowid), 0) FROM chunks").fetchone()
+                other = self._db.execute("PRAGMA data_version").fetchone()[0]
+                return count, last, self._db.total_changes, other
             except sqlite3.Error as exc:
                 log.warning("chunk_signature failed: %s", exc)
                 return (-1, -1)

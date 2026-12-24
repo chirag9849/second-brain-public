@@ -2,7 +2,7 @@
 
 Nothing from the screen is used: the "article" and the "spreadsheet" are drawn here, and
 the "open workbook" is a made-up text, so the real Excel is never touched and no action
-is carried out. It makes about five calls (two looks and a card on Haiku, a summary and
+is carried out. It makes about five calls (two looks, a card and a summary on Haiku, and
 an answer on Sonnet), a few rupees at most, and records them in the real spend ledger so
 the day's total stays true. Notes go to a temporary vault, not the owner's.
 

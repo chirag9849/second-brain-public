@@ -106,7 +106,7 @@ DEFAULTS: dict = {
         "watch": "claude-haiku-5-5",
         "cards": "claude-haiku-5-5",
         "write": "claude-haiku-5-5",
-        "ask": "claude-sonnet-5-5",
+        "ask": "claude-sonnet-5-6",
     },
     "spotlight": {
         # The small pointer (ring, arrow, bubble) on the screen you are working on.

@@ -289,9 +289,9 @@ class FakeClient:
         return item
 
 
-def lines_reply(lines):
+def lines_reply(lines, stop="end_turn"):
     return SimpleNamespace(usage={"input_tokens": 600, "output_tokens": 250},
-                           model="claude-haiku-5-5",
+                           model="claude-haiku-5-5", stop_reason=stop,
                            content=[SimpleNamespace(type="text",
                                                     text=json.dumps({"lines": lines}))])
 
@@ -370,7 +370,18 @@ class LinesTest(unittest.TestCase):
         p = a_plan()
         self.assertEqual(write_lines(p, client=client, ledger=FakeLedger()), "model")
         self.assertNotIn("thinking", client.calls[1])
+        self.assertGreater(client.calls[1]["max_tokens"], client.calls[0]["max_tokens"])
         self.assertEqual(p.stops[0].line, "Discounted at **9.5%**")
+
+    def test_a_reply_that_did_not_end_normally_is_not_read(self):
+        for stop in ("schema_enforcement_failed", "max_tokens", "refusal"):
+            with self.subTest(stop=stop):
+                p, ledger = a_plan(), FakeLedger()
+                client = FakeClient([lines_reply([{"cell": "B6", "line": "At **9.5%**"}], stop)])
+                self.assertEqual(write_lines(p, client=client, ledger=ledger), "call failed")
+                self.assertEqual(p.stops[0].line,
+                                 "Cash flows are discounted at **9.5%** a year")
+                self.assertEqual(len(ledger.records), 1)        # paid for, so recorded
 
     def test_a_failed_call_keeps_the_local_wording(self):
         p = a_plan()

@@ -52,6 +52,18 @@ def page_title(title: str) -> str:
     return _BROWSER_SUFFIX.sub("", title).strip()
 
 
+_COUNT = re.compile(r"^[\W_]*\(\d{1,3}\+?\)\s*")          # "(3) WhatsApp"
+_MARK = re.compile(r"^[^\w(\[\"']+(?=\w)")                  # "* notes.txt", a spinner
+_SAVE = re.compile(r"\s+-\s+(auto)?sav(ed|ing)(\s+to\s+this\s+pc|\.{3})?(?=\s+-\s|$)", re.I)
+
+
+def steady_title(title: str) -> str:
+    """A window title without the marks that change while the page stays the same: a count
+    of unread messages, an unsaved dot or star, a spinner, "Saved" / "Saving..."."""
+    t = _SAVE.sub("", _MARK.sub("", _COUNT.sub("", title or ""))).strip()
+    return t or (title or "")
+
+
 def app_kind(exe: str, title: str) -> tuple[str, str]:
     """(kind, name for the panel). kind is one of: browser, reading, spreadsheet, document,
     slides, email, ai chat, code, terminal, pdf, notes, chat, files, video, social, call,
@@ -107,6 +119,67 @@ def browser_url(hwnd: int, *, budget_s: float = 0.6) -> str | None:
     except Exception:
         log.info("context: couldn't read the address bar", exc_info=True)
         return None
+
+
+# --- private windows -------------------------------------------------------------------
+
+# Chrome and Brave give a page in a private window the same window title as in a normal
+# one; only the new-tab page says "Incognito" or "Private". What a screen reader gets does
+# say it: the window's own name ends in "(Incognito)" or "(Private)", and so does the
+# profile button in the toolbar. Tabs and bookmarks are never judged, only those two.
+_PRIVATE_END = re.compile(r"(?:\((?:incognito|private|inprivate)\)|\[inprivate\]|"
+                          r"\b(?:inprivate|private browsing))\s*$", re.I)
+_PRIVATE_BUTTON = re.compile(r"\b(?:incognito|inprivate|private|tor)\b", re.I)
+_private: dict[int, tuple[bool, float]] = {}    # window -> (private?, when it was read)
+PRIVATE_KEEP_S = 600.0
+
+
+def private_window(hwnd: int, *, budget_s: float = 0.6, auto=None) -> bool:
+    """Is this browser window a private one? False also when it can't be told. Same
+    thread rule as browser_url. `auto` is a fake UI Automation for tests."""
+    if auto is None:
+        try:
+            import uiautomation as auto
+        except ImportError:
+            return False
+    now = time.monotonic()
+    kept = _private.get(hwnd)
+    if kept is not None and now - kept[1] < PRIVATE_KEEP_S:
+        return kept[0]
+    try:
+        root = auto.ControlFromHandle(hwnd)
+        if root is None:
+            return False
+        found = _private_mark(auto, root, now + budget_s)
+    except Exception:
+        log.info("context: couldn't tell if the window is private", exc_info=True)
+        return False
+    if found is None:
+        return False                    # ran out of time: ask again at the next title
+    if len(_private) > 50:
+        _private.clear()
+    _private[hwnd] = (found, now)
+    return found
+
+
+def _private_mark(auto, root, deadline: float) -> bool | None:
+    """True / False, or None when the walk didn't reach the profile button in time."""
+    if _PRIVATE_END.search(root.Name or ""):
+        return True
+    queue, seen = [(root, 0)], 0
+    while queue and time.monotonic() < deadline and seen < 600:
+        ctl, depth = queue.pop(0)
+        seen += 1
+        try:
+            kind = ctl.ControlType
+            if kind == auto.ControlType.ButtonControl and "avatar" in (ctl.ClassName or "").lower():
+                return bool(_PRIVATE_BUTTON.search(ctl.Name or ""))
+            if kind == auto.ControlType.DocumentControl or depth >= 9:
+                continue
+            queue.extend((c, depth + 1) for c in ctl.GetChildren())
+        except Exception:
+            continue        # a control that vanished mid-walk
+    return None if queue else False
 
 
 def _value(bar) -> str | None:

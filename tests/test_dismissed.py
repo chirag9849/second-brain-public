@@ -112,7 +112,7 @@ class BrainGateTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.cfg = config.load(self.root / "none.toml")
-        self.cfg["models"]["write"] = "claude-sonnet-5-5"   # as test_brain: kinds by model
+        self.cfg["models"]["write"] = "claude-sonnet-5-6"   # as test_brain: kinds by model
         self.vault = Vault(self.root / "vault", list(self.cfg.vault.topics))
         self.now = [1000.0]
         self.brain = self.make_brain()

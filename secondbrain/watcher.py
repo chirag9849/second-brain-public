@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from . import capture, context, ocr, winapi
 from .games import GameCheck
 from .gate import TextGate, excel_fingerprint
+from .privacy import R_PRIVATE, Verdict
 
 log = logging.getLogger("secondbrain.watcher")
 
@@ -231,8 +232,10 @@ class Watcher(threading.Thread):
         self.looks = 0
         self._halt = threading.Event()
         self._status = ("", "")
-        self._ctx_key = None
+        self._ctx_key = None            # the window and its title, exactly
+        self._seen_key = None           # the same without a title's status marks
         self._url: str | None = None
+        self._private = False           # a private browser window is in front
         self._kind, self._app = "other", ""
         self._skip_apps = {a.lower() for a in w.skip_apps}
         self._skip_titles = [t.lower() for t in w.skip_titles]
@@ -307,18 +310,27 @@ class Watcher(threading.Thread):
             self.pacer.reset()
             return self._say("idle", "You're away. Not looking")
 
-        key = (win.hwnd, win.title)
-        new_context = key != self._ctx_key
-        if new_context:
-            self._ctx_key = key
+        # The address and the block list go by the title exactly as it is. What was already
+        # looked at goes by the title without its status marks, or each one ("(3) WhatsApp",
+        # an unsaved dot, a terminal's spinner) would be a new window and a paid look.
+        titled = (win.hwnd, win.title)
+        key = (win.hwnd, context.steady_title(win.title))
+        new_title = titled != self._ctx_key
+        new_context = key != self._seen_key
+        self._seen_key = key
+        if new_title:
+            self._ctx_key = titled
             self._kind, self._app = context.app_kind(win.exe, win.title)
             self._url = (context.browser_url(win.hwnd)
                          if win.exe in context.BROWSERS else None)
+            self._private = win.exe in context.BROWSERS and context.private_window(win.hwnd)
 
         # The block list is checked before any picture is taken.
         verdict = self.privacy.check(win.exe, win.title, self._url)
+        if verdict.allowed and self._private:   # its title doesn't say so
+            verdict = Verdict(False, R_PRIVATE, "window:private")
         if not verdict.allowed:
-            if new_context:
+            if new_title:
                 log.info("watcher: not looking (%s)", verdict.rule)
             self.pacer.reset()
             return self._say("blocked", f"Not looking: {verdict.reason}")
@@ -366,7 +378,7 @@ class Watcher(threading.Thread):
         if reason is None:
             return
         # The address can change without the title changing (a slow page): read it again.
-        if win.exe in context.BROWSERS and not new_context:
+        if win.exe in context.BROWSERS and not new_title:
             self._url = context.browser_url(win.hwnd)
             verdict = self.privacy.check(win.exe, win.title, self._url)
             if not verdict.allowed:

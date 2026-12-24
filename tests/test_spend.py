@@ -54,6 +54,15 @@ class CostTests(unittest.TestCase):
         self.assertAlmostEqual(cost_usd(self.U, "claude-sonnet-5-5"), 12.0)
         self.assertAlmostEqual(cost_usd(self.U, "claude-opus-5-5"), 24.0)
 
+    def test_5_6_has_its_own_rows_and_5_5_keeps_its_own(self):
+        cached = {"in": 0, "out": 0, "cache_read": 1_000_000, "cache_write": 1_000_000}
+        with self.assertNoLogs("secondbrain.spend", "WARNING"):     # known, not guessed
+            for v in ("5-5", "5-6"):
+                self.assertAlmostEqual(cost_usd(self.U, "claude-sonnet-" + v), 12.0)
+                self.assertAlmostEqual(cost_usd(self.U, "claude-opus-" + v), 24.0)
+                self.assertAlmostEqual(cost_usd(cached, "claude-sonnet-" + v), 2.60)
+                self.assertAlmostEqual(cost_usd(cached, "claude-opus-" + v), 5.20)
+
     def test_cache_tokens(self):
         u = {"in": 0, "out": 0, "cache_read": 1_000_000, "cache_write": 1_000_000}
         self.assertAlmostEqual(cost_usd(u, "claude-sonnet-5-5"), 0.10 + 2.50)

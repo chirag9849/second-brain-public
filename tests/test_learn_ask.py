@@ -109,7 +109,7 @@ class AskTest(Base):
             headline="Beta measures market risk", points=["It scales the **premium**"])))
         self.brain.answer("tell me more about beta here", typed=True)
         kind, kw = self.claude.calls[-1]
-        self.assertEqual((kind, kw["model"]), ("answer", "claude-sonnet-5-5"))
+        self.assertEqual((kind, kw["model"]), ("answer", "claude-sonnet-5-6"))
         sent = "\n".join(b.get("text", "") for b in kw["messages"][0]["content"])
         self.assertIn("The user asked: tell me more about beta here", sent)
         self.assertIn("What the user looked at in the last 30 minutes", sent)

@@ -28,6 +28,8 @@ import uuid
 from collections import deque
 from dataclasses import dataclass
 
+from . import savings
+
 log = logging.getLogger("secondbrain.advice")
 
 KEEP = "KEEP"
@@ -323,7 +325,7 @@ def ask(client, ledger, privacy, *, model: str, system: str, content: str, purpo
             if "thinking" not in str(getattr(e, "message", e)).lower():
                 raise
             del kwargs["thinking"]
-            resp = client.messages.create(**kwargs)
+            resp = client.messages.create(**savings.with_thinking(kwargs))
     except (anthropic.AuthenticationError, anthropic.PermissionDeniedError):
         log.error("advice: the API key was refused; the feature stops this run")
         return Reply("dead", None, 0.0)

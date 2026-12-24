@@ -172,7 +172,7 @@ def paid_cost(folder: Path):
     for label, n in (("typical test model", typical), ("50,000-formula model", 52_000)):
         u = {"in": int(n * 12 + 1500), "out": 1500}
         out[label] = {m: spend.cost_usd(u, m) for m in
-                      ("claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5")}
+                      ("claude-haiku-5-5", "claude-sonnet-5-6", "claude-opus-5-6")}
         out[label]["tokens_in"] = u["in"]
     return out
 

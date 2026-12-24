@@ -36,6 +36,7 @@ from dataclasses import dataclass, field
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
+from . import savings
 from .reader import (_CALL_REJECTED, _col_letter, _excel_value, _grid, _hresult,
                      _parse_address, _retry)
 
@@ -365,8 +366,11 @@ def write_lines(plan: Plan, *, client=None, ledger=None, model: str = "claude-ha
             if "thinking" not in str(getattr(e, "message", e)).lower():
                 raise
             del kwargs["thinking"]
-            resp = client.messages.create(**kwargs)
+            resp = client.messages.create(**savings.with_thinking(kwargs))
         ledger.record(resp.usage, getattr(resp, "model", None) or model, "tour")
+        if resp.stop_reason != "end_turn":      # refused, cut off, or the form wasn't kept
+            log.warning("tour: the lines call ended with %s; local wording", resp.stop_reason)
+            return "call failed"
         text = next((b.text for b in resp.content if getattr(b, "type", "") == "text"), "")
         got = {str(x.get("cell", "")).replace("$", "").upper(): x.get("line")
                for x in json.loads(text).get("lines", []) if isinstance(x, dict)}

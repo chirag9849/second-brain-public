@@ -2,6 +2,7 @@
   "id": "second-brain",
   "title": "Second Brain",
   "about": "Your own notes assistant that sits beside your work and remembers what you read and write.",
+  "icon": "suite.ico",
   "python": "3.12",
   "requirements": "requirements.txt",
   "setup": [["python", "tools/fetch_models.py"], ["python", "-c", "import os; os.path.exists('config.toml') or open('config.toml','w',encoding='utf-8').write(chr(10).join(['[spend]','daily_cap_inr = 10','']))"]],
@@ -9,7 +10,8 @@
   "stop": {"kind": "event", "value": "Local\\SecondBrainStop"},
   "running": {"kind": "mutex", "value": "Local\\SecondBrainRunning"},
   "keys": [
-    {"env": "SECOND_BRAIN_API_KEY", "need": "required", "why": "Second Brain asks Claude to think over your notes. Get a key at console.anthropic.com."}
+    {"env": "SECOND_BRAIN_API_KEY", "need": "required", "shared": "claude",
+     "why": "Second Brain reads the screen you work on and writes its cards with Claude."}
   ],
   "at_sign_in": false,
   "default_on": false,

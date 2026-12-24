@@ -34,6 +34,7 @@ from pathlib import Path
 
 from . import journal as journal_mod
 from . import marks
+from . import savings
 
 log = logging.getLogger("secondbrain.review")
 
@@ -578,7 +579,7 @@ def write_summary(client, ledger, *, model: str, facts: str) -> dict | None:
             if "thinking" not in str(getattr(e, "message", e)).lower():
                 raise
             del kwargs["thinking"]
-            resp = client.messages.create(**kwargs)
+            resp = client.messages.create(**savings.with_thinking(kwargs))
     except Exception as e:
         log.warning("review: the summary call failed (%s)", type(e).__name__)
         return None

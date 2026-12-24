@@ -104,7 +104,7 @@ quiet_after_not_now_min = 10   # "Not now" silences that app for this long
 watch = "claude-haiku-5-5"
 cards = "claude-haiku-5-5"
 write = "claude-haiku-5-5"
-ask = "claude-sonnet-5-5"
+ask = "claude-sonnet-5-6"
 
 [spend]
 # Amounts are in Indian rupees (INR). Watching pauses for the day when the cap is reached.

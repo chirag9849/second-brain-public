@@ -496,6 +496,7 @@ class ReviewRunTest(ReviewBase):
         cards = review.run(self.app, "day", now=self.now)
         self.assertEqual(len(cards), 2)
         self.assertNotIn("thinking", self.client.calls[1])
+        self.assertGreater(self.client.calls[1]["max_tokens"], self.client.calls[0]["max_tokens"])
 
     def test_model_dashes_and_extra_lines_are_cleaned(self):
         self.a_day(self.T)

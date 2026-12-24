@@ -17,12 +17,15 @@ from datetime import datetime
 
 log = logging.getLogger("secondbrain.spend")
 
-PRICES_CHECKED = "2026-11-19"
+PRICES_CHECKED = "2026-12-22"
 # US dollars per million tokens. "long" applies to claude-haiku-5-5 when the prompt
-# (input + cache_read + cache_write) is over 100,000 tokens.
+# (input + cache_read + cache_write) is over 100,000 tokens. The 5.5 rows stay: old ledger
+# lines, and an answer from the API's fallback model, are priced from them.
 PRICES = {
     "claude-haiku-5-5":  {"in": 0.10, "out": 0.50, "cache_read": 0.01, "cache_write": 0.125,
                           "long": {"in": 0.50, "out": 2.50, "cache_read": 0.05, "cache_write": 0.625}},
+    "claude-sonnet-5-6": {"in": 2.00, "out": 10.00, "cache_read": 0.10, "cache_write": 2.50},
+    "claude-opus-5-6":   {"in": 4.00, "out": 20.00, "cache_read": 0.20, "cache_write": 5.00},
     "claude-sonnet-5-5": {"in": 2.00, "out": 10.00, "cache_read": 0.10, "cache_write": 2.50},
     "claude-opus-5-5":   {"in": 4.00, "out": 20.00, "cache_read": 0.20, "cache_write": 5.00},
 }
@@ -31,8 +34,8 @@ LONG_PROMPT_TOKENS = 100_000
 
 _FAMILY = {
     "haiku": "claude-haiku-5-5",
-    "sonnet": "claude-sonnet-5-5",
-    "opus": "claude-opus-5-5",
+    "sonnet": "claude-sonnet-5-6",
+    "opus": "claude-opus-5-6",
 }
 
 _warned_ids: set[str] = set()
@@ -90,7 +93,7 @@ def _price_table(model: str) -> dict:
             _warn_once(model, f"Unknown model id {model!r}. Priced as {known}.")
             return PRICES[known]
     _warn_once(model, f"Unknown model id {model!r} with no family word. Priced as sonnet.")
-    return PRICES["claude-sonnet-5-5"]
+    return PRICES["claude-sonnet-5-6"]
 
 
 def cost_usd(u: dict, model: str) -> float:

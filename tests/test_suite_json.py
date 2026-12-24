@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-FIELDS = {"id", "title", "about", "python", "requirements", "setup", "start", "stop", "running",
+FIELDS = {"icon", "id", "title", "about", "python", "requirements", "setup", "start", "stop", "running",
           "keys", "at_sign_in", "default_on", "needs", "platforms", "source", "version",
           "task_name", "stop_fallback"}
 REQUIRED = {"id", "title", "about", "start", "running", "platforms"}

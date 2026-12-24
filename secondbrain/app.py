@@ -447,8 +447,10 @@ class Controller:
 
     @staticmethod
     def _front_hwnd() -> int:
+        """The window in front, or 0 when there is none or it is one of ours: opening the
+        Ask box over a model is not leaving it, so a card about it still shows."""
         win = winapi.foreground()
-        return win.hwnd if win else 0
+        return win.hwnd if win and win.pid != winapi.own_pid() else 0
 
     # --- what he says to Jarvis ---
 
@@ -778,6 +780,8 @@ class Controller:
     def toggle_pause(self) -> None:
         self.paused = not self.paused
         self.panel.set_paused(self.paused)
+        if self.brain is not None:
+            self.brain.hold(self.paused)
         if self.watcher is not None:
             self.watcher.set_paused(self.paused)
         elif not self.paused:

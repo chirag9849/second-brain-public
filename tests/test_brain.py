@@ -15,7 +15,7 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from secondbrain import brain as brain_mod  # noqa: E402
-from secondbrain import config, reader  # noqa: E402
+from secondbrain import config, reader, savings  # noqa: E402
 from secondbrain.brain import Brain, quote_holds, screen_box, short_title, too_similar  # noqa: E402
 from secondbrain.privacy import Privacy  # noqa: E402
 from secondbrain.spend import Ledger  # noqa: E402
@@ -160,7 +160,7 @@ class BrainTest(unittest.TestCase):
         # Since 2026-11-20 the default writer is Haiku, like the card writer. These tests
         # tell cards and answers apart by model, and cover the fallback path a Sonnet
         # writer uses, so they pin Sonnet; test_haiku_writer_* covers the default.
-        self.cfg["models"]["write"] = "claude-sonnet-5-5"
+        self.cfg["models"]["write"] = "claude-sonnet-5-6"
         self.vault = Vault(self.root / "vault", list(self.cfg.vault.topics))
         self.ledger = Ledger(self.root / "spend.jsonl", daily_cap_inr=25)
         self.claude = FakeClaude(self.cfg.models.write)
@@ -793,7 +793,7 @@ class BrainTest(unittest.TestCase):
                                                     "entities": []}))
         self.brain.process(page())
         kind, kw, beta = self.claude.calls[-1]
-        self.assertEqual((kind, kw["model"]), ("summary", "claude-sonnet-5-5"))
+        self.assertEqual((kind, kw["model"]), ("summary", "claude-sonnet-5-6"))
         self.assertFalse(beta)
         self.assertEqual(self.claude.beta_args, [([brain_mod.FALLBACK_BETA], "default")])
         self.assertFalse(self.brain._use_fallback)
@@ -824,6 +824,8 @@ class BrainTest(unittest.TestCase):
         self.assertEqual(kind, "answer")
         self.assertEqual(kw["model"], self.cfg.models.ask)
         self.assertTrue(beta)
+        self.assertEqual(kw["output_config"]["effort"], "medium")   # set, never the default
+        self.assertNotIn("thinking", kw)            # Sonnet 5.6 can't turn it off
         self.assertEqual(self.claude.beta_args, [([brain_mod.FALLBACK_BETA], "default")])
         self.assertEqual(kw["messages"][0]["content"][0]["type"], "image")
         text = self.sent_text(len(self.claude.calls) - 1)
@@ -854,18 +856,21 @@ class BrainTest(unittest.TestCase):
         self.assertIn("thinking", looks[0])
         self.assertNotIn("thinking", looks[1])
         self.assertNotIn("thinking", looks[2])                 # remembered
+        for kw in looks[1:]:        # thinking counts toward max_tokens: room is added
+            self.assertEqual(kw["max_tokens"], looks[0]["max_tokens"] + savings.THINK_ROOM)
+            self.assertEqual(kw["output_config"]["effort"], "low")
         self.assertEqual(self.ledger.calls_today(), 2)
 
     def test_questions_go_to_the_ask_model_even_when_haiku_writes(self):
         # Design note: the Ask box "runs on at least Sonnet model". Spoken
         # questions use it too; Haiku still writes summaries (models.write).
         self.cfg["models"]["write"] = "claude-haiku-5-5"
-        self.assertEqual(self.cfg.models.ask, "claude-sonnet-5-5")       # the default
+        self.assertEqual(self.cfg.models.ask, "claude-sonnet-5-6")       # the default
         self.claude.write_model = self.cfg.models.ask
         self.claude.queues["answer"].append(reply(card(headline="Yes", points=["It is."])))
         self.brain.answer("Is the WACC right?", typed=True)
         kind, kw, beta = self.claude.calls[-1]
-        self.assertEqual((kind, kw["model"]), ("answer", "claude-sonnet-5-5"))
+        self.assertEqual((kind, kw["model"]), ("answer", "claude-sonnet-5-6"))
         self.assertEqual(self.kinds(), ["answer"])
         self.assertEqual(self.cards[0]["where"], "You asked: Is the WACC right?")
 
@@ -918,7 +923,7 @@ class BrainTest(unittest.TestCase):
     def test_answer_over_the_daily_cap_makes_no_call(self):
         self.ledger.daily_cap_inr = 0.0001
         self.ledger.record({"input_tokens": 1_000_000, "output_tokens": 0},
-                           "claude-sonnet-5-5", "test")
+                           "claude-sonnet-5-6", "test")
         self.brain.answer("What is WACC?")
         self.assertEqual(self.claude.calls, [])
 
@@ -949,6 +954,14 @@ class BrainTest(unittest.TestCase):
         self.assertEqual(self.cards, [])
         self.assertEqual(self.claude.kinds(), ["look", "look", "look", "card"])
         self.assertEqual(self.ledger.calls_today(), 4)          # still paid for, still logged
+
+    def test_an_answer_that_broke_the_form_is_not_used(self):
+        # "schema_enforcement_failed" (5.6) is a normal 200: its JSON must not be parsed.
+        self.claude.queues["answer"].append(reply(card(headline="Half an answer"),
+                                                  stop="schema_enforcement_failed"))
+        self.brain.answer("What is WACC?")
+        self.assertEqual([c["headline"] for c in self.cards], ["I couldn't answer that"])
+        self.assertEqual(self.ledger.calls_today(), 1)
 
     def test_bad_key_stops_for_good_and_says_so(self):
         self.claude.queues["look"].append(_error(anthropic.AuthenticationError, 401))
@@ -996,7 +1009,7 @@ class BrainTest(unittest.TestCase):
     def test_over_the_daily_cap_makes_no_call(self):
         self.ledger.daily_cap_inr = 0.0001
         self.ledger.record({"input_tokens": 1_000_000, "output_tokens": 0},
-                           "claude-sonnet-5-5", "test")
+                           "claude-sonnet-5-6", "test")
         self.assertTrue(self.ledger.over_cap())
         self.brain.process(obs())
         self.assertEqual(self.claude.calls, [])

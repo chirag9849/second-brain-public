@@ -208,8 +208,8 @@ daily cap.
   cap is reached, watching pauses for the day. `daily_cap_inr = 0` means no cap at all,
   not "spend nothing": to spend nothing, use `--dry-run`. An optional higher cap for the
   first days is `boost_cap_inr` and `boost_until` (a date written as YYYY-MM-DD).
-- Prices in `secondbrain\spend.py` (checked 2026-11-19), in US dollars per million tokens:
-  Haiku 5.5 is 0.10 in and 0.50 out, Sonnet 5.5 is 2.00 in and 10.00 out. Check Anthropic's
+- Prices in `secondbrain\spend.py` (checked 2026-12-22), in US dollars per million tokens:
+  Haiku 5.5 is 0.10 in and 0.50 out, Sonnet 5.6 is 2.00 in and 10.00 out. Check Anthropic's
   current prices, because they change.
 - By default Haiku watches and writes cards and summaries, and Sonnet answers your typed
   questions. A "Better prompt" card or a tour costs about Rs 0.02 (the code's own estimate).

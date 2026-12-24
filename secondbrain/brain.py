@@ -439,12 +439,16 @@ class Brain(threading.Thread):
         self._pending = None                    # the newest look not yet handled
         self._jobs: deque = deque()             # things said or asked, in order
         self._blocked_until = 0.0
+        self._missed = None             # a look the API couldn't take, to try again
+        self._retried, self._tries = None, 0    # the one tried again, and how often
+        self._held = False              # he pressed Pause: nothing kept is tried again
         self._off = False
         self._use_fallback = True
         self._no_think_ok = True        # looks ask for no thinking until a model refuses
         self._shown: deque[str] = deque(maxlen=12)      # recent card texts
         self._shown_passages: set[str] = set()
         self._heard: deque[str] = deque(maxlen=5)
+        self._heard_at: deque[float] = deque(maxlen=5)      # when, one per line above
         self._last_what = ""
         self._last_card = float("-inf")
         self._quiet_until: dict[str, float] = {}
@@ -455,6 +459,7 @@ class Brain(threading.Thread):
         self._dismissed = dismissed.cards_store(self.data_dir)
         self._article_key = None
         self._article_note = None
+        self._titles: dict[str, list[str]] = {}     # window title -> its documents' titles
         self._fetch_tried = False
         self._greeted: set[str] = set()
         self._last_obs = None                   # the newest look, for answering questions
@@ -539,6 +544,9 @@ class Brain(threading.Thread):
                         job = self._jobs.popleft()
                     elif self._pending is not None:
                         job, self._pending = ("look", self._pending), None
+                    elif (missed := self._take_missed()) is not None:
+                        self._pending = missed
+                        continue
                     else:
                         break
                 typed = job[0] == "ask" and len(job) > 2 and bool(job[2])
@@ -559,16 +567,48 @@ class Brain(threading.Thread):
                         self.ask_done()
         log.info("brain: stopped")
 
+    def _miss(self, obs) -> None:
+        """Claude was busy or out of reach for this look. The watcher has already ticked
+        that screen off as seen and won't offer it again until it changes, so it is kept
+        here and tried again after the pause: three tries at most."""
+        self._tries = self._tries + 1 if obs is self._retried else 1
+        self._missed = obs if self._tries < 3 and not self._held else None
+
+    def hold(self, on: bool) -> None:
+        """Pause pressed (or let go): a picture kept for another try, or waiting its turn,
+        is dropped, so nothing taken before the pause is sent after it."""
+        self._held = on
+        if on:
+            with self._lock:
+                self._pending = self._missed = None
+
+    def _take_missed(self):
+        """The look to try again, or None. Not while the pause lasts, and not once he has
+        gone to another window."""
+        obs = self._missed
+        if obs is None or self.clock() < self._blocked_until:
+            return None
+        self._missed = None
+        if self._off or self.ledger.over_cap() or self.front_hwnd() not in (0, obs.window.hwnd):
+            return None
+        self._retried = obs
+        return obs
+
     # --- one look, start to finish (also called directly by tests) ---
 
     def process(self, obs) -> None:
         now = self.clock()
-        if self._off or now < self._blocked_until or self.ledger.over_cap():
+        if self._off or self.ledger.over_cap():
             return
+        if now < self._blocked_until:
+            self._missed = None if self._held else obs
+            return
+        taken, looked = obs, False
         self.emit_status("thinking", f"Looking at {obs.app}")
         try:
             obs = self._prepare(obs)            # cost plan levers 2 and 13
             see, workbook = self._see(obs)
+            looked, self._missed = True, None       # a newer look replaces a missed one
             if see is None:
                 return
             if see["sensitive"]:
@@ -597,6 +637,8 @@ class Brain(threading.Thread):
             self._auto_card(obs, see, note)
         except Stop as e:
             self._on_stop(e)
+            if not (looked or e.forever):
+                self._miss(taken)
         finally:
             self.emit_spend(self.ledger.summary())
 
@@ -608,11 +650,14 @@ class Brain(threading.Thread):
     def _facts(self, obs) -> list[str]:
         facts = [f"App: {obs.app} ({obs.kind}).",
                  f"Window title: {obs.window.title or '(none)'}",
-                 f"Page address: {obs.url or '(none)'}",
+                 f"Page address: {savings.page_address(obs.url) or '(none)'}",
                  f"Picture size: {obs.image.size[0]} by {obs.image.size[1]} pixels."]
         about = str(self.cfg.owner.about).strip()
         if about:
             facts.append(f"About the user: {about}")
+        while self._heard_at and self.clock() - self._heard_at[0] > savings.HEARD_FOR_S:
+            self._heard.popleft()
+            self._heard_at.popleft()
         if self._heard:
             facts.append("The user said to a voice assistant recently: " + " | ".join(self._heard))
         # (5) Lean facts: the last few headlines only. The full texts stay here for the
@@ -772,6 +817,11 @@ class Brain(threading.Thread):
         if obs.url and self.reader.looks_fetchable(obs.url):
             url = self.reader.normalise_url(obs.url)
         title = (see["article_title"] or context.page_title(obs.window.title)).strip() or "Untitled"
+        if not url:
+            # No address to go by, and the model words a document's title a little
+            # differently at each look: the first wording holds for the same window title.
+            title = savings.same_title(self._titles, context.steady_title(obs.window.title),
+                                       title)
         key = url or title.lower()
         if key != self._article_key:
             self._leave_article()
@@ -828,7 +878,8 @@ class Brain(threading.Thread):
                     f"Article text:\n{text[:int(self.cfg.reading.max_chars_to_summarise)]}"}]
         return self._ask(model=self.cfg.models.write, system=SUMMARY_SYSTEM, content=content,
                          schema=summary_schema(self.topics), max_tokens=4000,
-                         purpose="summary", effort="medium", fallback=True)
+                         purpose="summary", effort="medium", fallback=True,
+                         wait_s=savings.LONG_WAIT_S)
 
     # --- cards ---
 
@@ -975,7 +1026,7 @@ class Brain(threading.Thread):
                                     "didn't send it.")
             return
         if not typed:                   # "He said to his voice assistant" in later facts
-            self._heard.append(question[:300])
+            self._keep_heard(question)
         # No card of its own for what he asked ("the commands
         # that I'm giving Jarvis shouldn't appear in my second brain. That's useless").
         # The answer card names the question in its top line instead.
@@ -1001,7 +1052,7 @@ class Brain(threading.Thread):
         except Stop as e:
             self._on_stop(e)
             if not e.forever:               # else the problem card already says it
-                self._say_no_answer(str(e))
+                self._say_no_answer(str(e) or savings.why_no_answer(e.__cause__))
         finally:
             self.emit_spend(self.ledger.summary())
 
@@ -1066,7 +1117,8 @@ class Brain(threading.Thread):
             detail = dict(detail or {}, picture=not text_only)
         if question:
             out = self._ask(model=self.cfg.models.ask, system=CARD_SYSTEM, content=content,
-                            schema=CARD_SCHEMA, max_tokens=3000, purpose="answer",
+                            schema=CARD_SCHEMA, purpose="answer",
+                            max_tokens=3000 + savings.THINK_ROOM, wait_s=savings.LONG_WAIT_S,
                             effort="medium", fallback=True)
         else:
             out = self._ask(model=self.cfg.models.cards, system=CARD_SYSTEM, content=content,
@@ -1214,8 +1266,9 @@ class Brain(threading.Thread):
             else:
                 card["target"] = screen_box(out["target"], obs.image.size,
                                             getattr(obs, "rect", None))
-        if not points and not card["why"] and not card.get("action"):
-            return None                     # a bare headline isn't worth a card
+        if not (points or card["why"] or card.get("action") or question):
+            return None                     # a bare headline isn't worth a card, but it
+                                            # can be the whole answer to what he asked
         if kind != "fix" or card.get("action") is None and card.get("target") is None:
             card["priority"] = "normal"
         return card
@@ -1267,25 +1320,40 @@ class Brain(threading.Thread):
             return
         # Kept as context for the next looks, never shown as a card (
         # "the commands that I'm giving Jarvis shouldn't appear in my second brain").
+        self._keep_heard(text)
+
+    def _keep_heard(self, text: str) -> None:
         self._heard.append(text[:300])
+        self._heard_at.append(self.clock())
 
     # --- one call to Claude ---
 
     def _ask(self, *, model: str, system: str, content: list, schema: dict, max_tokens: int,
              purpose: str, effort: str = "low", fallback: bool = False,
-             think: bool = True, detail: dict | None = None) -> dict | None:
+             think: bool = True, detail: dict | None = None,
+             wait_s: float = 0.0) -> dict | None:
         import anthropic
+        if self.ledger.over_cap():
+            # Checked before every call: a look can be followed by a summary and a card.
+            log.info("brain: the daily cap is reached; no %s call", purpose)
+            return None
         kwargs = dict(
             model=model, max_tokens=max_tokens,
             system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
             messages=[{"role": "user", "content": content}],
             output_config={"effort": effort,
                            "format": {"type": "json_schema", "schema": schema}})
+        if wait_s:
+            # A long answer from a model that thinks first can outlast the client's 40 s;
+            # giving up then pays for a reply nobody reads.
+            kwargs.update(timeout=anthropic.Timeout(wait_s, connect=10.0))
         if not think and self._no_think_ok:
             # Design note: cut the cost. A look only describes the screen, so it
             # doesn't pay for hidden reasoning (Haiku 5.5 thinks by default). The card
             # step, which decides what to tell him, still thinks.
             kwargs["thinking"] = {"type": "disabled"}
+        elif not think:
+            kwargs = savings.with_thinking(kwargs)
         # The server-side fallback exists for Sonnet and Opus only; Haiku has none.
         fallback = fallback and "haiku" not in model
         try:
@@ -1301,7 +1369,7 @@ class Brain(threading.Thread):
                                 "from now on", model, e)
                     self._no_think_ok = False
                     del kwargs["thinking"]
-                    resp = self.client.messages.create(**kwargs)
+                    resp = self.client.messages.create(**savings.with_thinking(kwargs))
             elif fallback and self._use_fallback:
                 # If the writing model declines a text, the API re-runs it on its default
                 # fallback model inside the same call.
@@ -1320,6 +1388,9 @@ class Brain(threading.Thread):
                        f"{self.cfg.api.key_env}, then start me again.", forever=True) from e
         except anthropic.PermissionDeniedError as e:
             raise Stop("The API key isn't allowed to use this model.", forever=True) from e
+        except anthropic.NotFoundError as e:
+            # Said once and stopped, or every look would fail with nothing on the panel.
+            raise Stop(savings.no_such_model(model), forever=True) from e
         except anthropic.RateLimitError as e:
             raise Stop("", pause_s=60) from e
         except anthropic.APIStatusError as e:

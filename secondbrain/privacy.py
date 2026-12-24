@@ -416,6 +416,14 @@ _API_KEYS = [
     ("slack token", re.compile(r"\bxox[abprs]-[0-9A-Za-z\-]{10,}")),
     ("hugging face token", re.compile(r"\bhf_[A-Za-z0-9]{30,}")),
     ("groq key", re.compile(r"\bgsk_[A-Za-z0-9]{40,}")),
+    # Keys of the other services used on this PC (2026-12-22), each with a mark of its own.
+    ("openrouter key", re.compile(r"\bsk-or-v1-[A-Za-z0-9]{32,}")),
+    ("elevenlabs key", re.compile(r"\bsk_[0-9a-f]{40,}\b")),
+    ("nvidia key", re.compile(r"\bnvapi-[A-Za-z0-9_\-]{40,}")),
+    ("cerebras key", re.compile(r"\bcsk-[A-Za-z0-9]{32,}")),
+    ("cloudflare token", re.compile(r"\bcf(?:ut|at|k)_[A-Za-z0-9]{36,}")),
+    ("telegram bot token", re.compile(r"\b\d{8,10}:AA[A-Za-z0-9_\-]{32,34}(?![A-Za-z0-9_\-])")),
+    ("google oauth secret", re.compile(r"\bGOCSPX-[A-Za-z0-9_\-]{20,}")),
     ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{5,}\.eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}")),
 ]
 # A space may also be a non-breaking or narrow space: web pages often group card digits

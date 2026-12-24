@@ -164,6 +164,8 @@ _DISCOUNT = re.compile(r"discount factor|\bdf\b|pv factor|present value factor",
 _TERM_G = re.compile(r"(terminal|perpetu\w*|long[- ]?term|stable)[\w\s()%/.-]*growth|"
                      r"growth[\w\s()%/.-]*(terminal|perpetu\w*)|\btgr\b", re.I)
 _WACC = re.compile(r"\bwacc\b|discount rate|cost of capital", re.I)
+_GRID = re.compile(r"sensitiv|\bvs\b|->|" + chr(0x2192), re.I)
+_AXES = re.compile(r"\s*[/\\|]\s*")
 _TV = re.compile(r"terminal value|\btv\b", re.I)
 _INPUT_SHEET = re.compile(r"input|assumption|driver|scenario", re.I)
 _INPUT_HEAD = re.compile(r"^\s*(key\s+)?(inputs?|assumptions?|drivers?)\b", re.I)
@@ -877,6 +879,12 @@ def check_patterns(ctx: _Ctx) -> None:
         axes = ("row",) if sh.name in m.header_row else ("row", "col")
         for axis in axes:
             for run in _runs(sh, axis):
+                if axis == "col":
+                    # What stands under a table's total (net debt, value per share) is a
+                    # list of its own, not more rows of the table.
+                    last = max((i for i, x in enumerate(run) if _line_total(x[2], axis)),
+                               default=len(run))
+                    run = run[:last]
                 run = [x for x in run if not _line_total(x[2], axis)]
                 if len(run) < 4:
                     continue
@@ -895,6 +903,13 @@ def check_patterns(ctx: _Ctx) -> None:
                             continue        # the first period often starts differently
                         if cell.key in flagged_typed and _shape_with_ref(cell, run, pat):
                             continue
+                        if i == len(run) - 1 and cell.pat.startswith(pat + " + "):
+                            continue        # the last period adds one line to the same
+                                            # formula: terminal value, salvage, face value
+                        if len(axes) == 2 and axis == "row" and _line_total(next(
+                                x[2] for x in run if x[2].pat == pat), "col") \
+                                and not any(not ref.is_cell for ref in cell.refs):
+                            continue        # a ratio in a table's row of column totals
                         _pattern_finding(ctx, sh, axis, run, i, pat)
                     elif _isnum(cell.value):
                         left = [x for x in run[:i] if x[2].is_formula]
@@ -1071,13 +1086,16 @@ def check_sums(ctx: _Ctx) -> None:
                                 and all(b is not None and (b.is_formula or _isnum(b.value))
                                         for b in between)):
                             left_out = (ref.r1, ref.c2 + 1)
-                    elif ref.r1 == ref.r2 and ref.r1 != cell.row and not ref.ac2:
+                    elif ref.r1 == ref.r2 and ref.r1 != cell.row and not ref.ac2 \
+                            and not (ref.ac1 and ref.c2 == cell.col):   # not a running total
                         last = sh.cells.get((ref.r1, ref.c2))
                         nxt = sh.cells.get((ref.r1, ref.c2 + 1))
                         if (last is not None and nxt is not None and last.is_formula
                                 and nxt.is_formula and nxt.pat == last.pat
                                 and not (ref.r1 == cell.row)):
                             left_out = (ref.r1, ref.c2 + 1)
+                    if left_out and _summary_of(sh.cells.get(left_out), ref):
+                        left_out = None     # Mean, Median, High, Low under one block
                     if left_out and hr != left_out[0]:
                         ctx.add("sum_range", "short", "high", sh.name, [(cell.row, cell.col)],
                                 "A total leaves out a line",
@@ -1122,6 +1140,8 @@ def check_sums(ctx: _Ctx) -> None:
                     if not all(t[1][0] in ("ref", "name") for t in sub_terms):
                         continue
                     common = inner & (seen - {k})
+                    common = {p for p in common
+                              if _counts_twice(cell, k, sub, p, terms, sub_terms, m)}
                     if len(common) >= 1 and len(inner) >= 2:
                         twice = (k, next(iter(common)))
                         break
@@ -1161,6 +1181,20 @@ def check_sums(ctx: _Ctx) -> None:
                 continue            # it adds all the parts (maybe more): (b) covers extras
             if _close(total, float(cell.value)):
                 continue
+            # "Revenue, COGS, SG&A, Total costs": the lines of a cost, debt or asset total
+            # stop where an income line stands above them.
+            if not _INCOME_LINE.search(lab):
+                own = []
+                for p in parts:
+                    if _INCOME_LINE.search(ctx.lab(sh.name, p.row)):
+                        break
+                    own.append(p)
+                if len(own) < len(parts):
+                    if len(own) < 2 or _close(sum(float(p.value) for p in own),
+                                              float(cell.value)) or (
+                            cell.is_formula and set(m.prec.get(cell.key, ()))
+                            >= {p.key for p in own}):
+                        continue
             ctx.add("sum_range", "mismatch", "high", sh.name, [(r, c)],
                     "A subtotal does not equal its lines",
                     f"{ctx.where(sh.name, r, c)} shows **{_fmt(cell.value)}** but the "
@@ -1169,6 +1203,39 @@ def check_sums(ctx: _Ctx) -> None:
                     "into everything below it.",
                     f"Make {addr(r, c)} a SUM of the lines above it.",
                     group=("row", r), magnitude=abs(total - float(cell.value)))
+
+
+_INCOME_LINE = re.compile(r"\b(revenues?|sales|turnover|profit|income|ebit(da)?|pbt|pat|"
+                          r"earnings|margin)\b", re.I)
+
+
+def _summary_of(nxt, ref) -> bool:
+    """Is the cell after a range itself worked out from that range (a mean or a median
+    under the block), and so not a line the range forgot?"""
+    if nxt is None or not nxt.is_formula:
+        return False
+    return any(not r.is_cell and not r.book and r.r1 <= ref.r2 <= r.r2
+               and r.c1 <= ref.c2 <= r.c2 and (r.r1, r.c1) == (ref.r1, ref.c1)
+               for r in nxt.refs)
+
+
+def _counts_twice(cell, k, sub, part, terms, sub_terms, m) -> bool:
+    """`cell` adds k and part, and k itself holds part. Really counted twice? Not when the
+    signs cancel (a plug: sponsor equity = uses - debt, then debt + equity), and not in a
+    roll-forward, where last period's balance took the same fixed step (debt = last
+    year's debt - $repayment)."""
+    if sub.sheet == cell.sheet and sub.pat is not None and sub.pat == cell.pat:
+        return False
+
+    def sign(ts, own, key):
+        for sg, node in ts:
+            ref = node[1] if node[0] == "ref" else m.book.name_ref(node[1])
+            if isinstance(ref, Ref) and m.target_sheet(ref, own) == key[0] \
+                    and ref.r1 <= key[1] <= ref.r2 and ref.c1 <= key[2] <= ref.c2:
+                return sg
+        return 0
+    return sign(terms, cell.sheet, k) * sign(sub_terms, sub.sheet, part) \
+        == sign(terms, cell.sheet, part)
 
 
 def _alike(a, b) -> bool:
@@ -1742,6 +1809,35 @@ def check_references(ctx: _Ctx) -> None:
 
 # 9: timing ----------------------------------------------------------------------------------
 
+def _starts_at_year_0(sh, ref) -> bool:
+    """Do the periods beside a range of cash flows (above a row, left of a column) read
+    0, 1, 2 from its first cell on?"""
+    if ref.is_cell or ref.whole or ref.book:
+        return False
+    if ref.r1 == ref.r2 and ref.c2 - ref.c1 >= 2:
+        lines = [[(r, ref.c1 + i) for i in range(3)] for r in range(1, ref.r1)]
+    elif ref.c1 == ref.c2 and ref.r2 - ref.r1 >= 2:
+        lines = [[(ref.r1 + i, c) for i in range(3)] for c in range(1, ref.c1)]
+    else:
+        return False
+    for line in lines:
+        got = [sh.cells.get(k) for k in line]
+        if all(x is not None and _isnum(x.value) for x in got) \
+                and [x.value for x in got] == [0, 1, 2]:
+            return True
+    return False
+
+
+def _grid_corner(lab: str) -> bool:
+    """The corner label of a sensitivity table: "WACC / g", "WACC vs growth", but not
+    "Discount rate / WACC", which names one number twice."""
+    if _GRID.search(lab):
+        return True
+    parts = _AXES.split(lab)
+    return len(parts) > 1 and any(_WACC.search(p) for p in parts) \
+        and any(not _WACC.search(p) for p in parts)
+
+
 def check_timing(ctx: _Ctx) -> None:
     m = ctx.m
     book = ctx.book
@@ -1811,9 +1907,11 @@ def check_timing(ctx: _Ctx) -> None:
                         "present values jump.",
                         "Use one convention in every column.", group=("row", r))
     # (c) terminal growth at or above the discount rate
-    gs = [(s, r) for (s, r), lab in m.row_label.items() if _TERM_G.search(lab)]
+    # "WACC / g" and the like head a sensitivity table: the numbers beside it are its axis.
+    gs = [(s, r) for (s, r), lab in m.row_label.items()
+          if _TERM_G.search(lab) and not _grid_corner(lab)]
     ws = [(s, r) for (s, r), lab in m.row_label.items()
-          if _WACC.search(lab) and not _DISCOUNT.search(lab)]
+          if _WACC.search(lab) and not _DISCOUNT.search(lab) and not _grid_corner(lab)]
     for (sg, rg) in gs:
         g = _series(ctx, sg, rg)
         if not g:
@@ -1836,6 +1934,30 @@ def check_timing(ctx: _Ctx) -> None:
                         "growth) or check the discount rate.", group=("tv", sg),
                         magnitude=1e9)
                 break
+    # NPV() over a range that starts at year 0: Excel discounts its first cell by a year
+    for sh in book.sheets.values():
+        for cell in sh.cells.values():
+            if not cell.is_formula or cell.ast is None or "NPV" not in cell.formula.upper():
+                continue
+            if any(n[0] == "bin" and n[1] in ("*", "/") and any(
+                    x[0] == "fn" and x[1] == "NPV" for x in n[2:4]) for n in mc.walk(cell.ast)):
+                continue            # =NPV(r, all years)*(1+r) puts it right
+            for node in mc.walk(cell.ast):
+                if node[0] != "fn" or node[1] != "NPV" or len(node[2]) != 2 \
+                        or node[2][1][0] != "ref":
+                    continue
+                ref = node[2][1][1]
+                if m.target_sheet(ref, sh.name) != sh.name or not _starts_at_year_0(sh, ref):
+                    continue
+                first = addr(ref.r1, ref.c1)
+                ctx.add("timing", "npv_year_0", "high", sh.name, [(cell.row, cell.col)],
+                        "NPV discounts the year-0 cash flow",
+                        f"{ctx.where(sh.name, cell.row, cell.col)} starts its NPV range at "
+                        f"__{first}__, which is year 0",
+                        "Excel's NPV treats the first cell as one year away, so every cash "
+                        "flow is discounted a year too much.",
+                        f"Start the range one period later and add {first} on its own.",
+                        group=("row", cell.row), magnitude=_absval(cell))
     # a Gordon-style division by (rate - growth) that is zero or negative
     for sh in book.sheets.values():
         for cell in sh.cells.values():

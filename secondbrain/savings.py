@@ -11,6 +11,74 @@ import re
 from dataclasses import replace, is_dataclass
 from types import SimpleNamespace
 
+# --- a model that always thinks ---
+
+THINK_ROOM = 2000       # output tokens added for thinking, which counts toward max_tokens
+
+
+def with_thinking(kwargs: dict) -> dict:
+    """A request made for Haiku with thinking off, for a model that can't turn it off (Opus
+    and Sonnet 5.6 answer "disabled" with a 400): no thinking field, room for the thinking,
+    and low effort when the call named none, so the short answer isn't cut off."""
+    out = {k: v for k, v in kwargs.items() if k != "thinking"}
+    out["max_tokens"] = kwargs["max_tokens"] + THINK_ROOM
+    out["output_config"] = {"effort": "low", **kwargs.get("output_config", {})}
+    return out
+
+
+# --- calls that take long, or can't be made ---
+
+LONG_WAIT_S = 120.0     # an answer or a summary: a few thousand tokens, thinking first
+HEARD_FOR_S = 30 * 60   # what was said to the voice assistant is "recent" this long
+MAX_ADDRESS = 300
+
+
+def same_title(known: dict, window: str, title: str) -> str:
+    """The title a document already has in this session when `title` only words it another
+    way ("Cost of Capital", "Lecture 4: Cost of Capital"), else `title` itself, kept for the
+    next look. Other numbers ("Chapter 1", "Chapter 2") are another document."""
+    def words(t):
+        found = set(re.findall(r"\w+", t.casefold()))
+        return {w for w in found if len(w) > 3}, {w for w in found if w.isdigit()}
+    said = known.setdefault(window, [])
+    long, nums = words(title)
+    for old in said:
+        old_long, old_nums = words(old)
+        few = min(len(long), len(old_long))
+        if old == title or (few >= 2 and len(long & old_long) == few
+                            and (nums == old_nums or not nums or not old_nums)):
+            return old
+    said.append(title)
+    del said[:-20]
+    while len(known) > 200:
+        known.pop(next(iter(known)))
+    return title
+
+
+def page_address(url) -> str:
+    """A page's address as a call may see it: no sign-in or share secret, no tracking tail,
+    no fragment, and short (a search or map page can carry a thousand characters)."""
+    from .store import canonical_url
+    return (canonical_url(url) or "")[:MAX_ADDRESS]
+
+
+def no_such_model(model: str) -> str:
+    return (f"Claude has no model called {model} for this key, so I've stopped looking. "
+            "Check the names under [models] in config.toml, then start me again.")
+
+
+def why_no_answer(cause) -> str:
+    """One plain line for a question that got no answer, from the error behind it."""
+    import anthropic
+    if isinstance(cause, anthropic.RateLimitError):
+        return "Claude is getting too many requests right now. Ask again in a minute."
+    if isinstance(cause, anthropic.APITimeoutError):
+        return "Claude took too long to answer. Ask again in a minute."
+    if isinstance(cause, anthropic.APIConnectionError):
+        return "I couldn't reach Claude. Check the internet, then ask again."
+    return "Claude is having trouble right now. Ask again in a minute."
+
+
 # --- lever 4: Excel, only what changed and what is in view ---
 
 _COORD = re.compile(r"^([A-Z]{1,3})(\d+):\s")
@@ -305,8 +373,8 @@ def keyword_hits(keywords, text: str) -> tuple[int, bool]:
     joined = " " + " ".join(body) + " "
     hits, phrase = 0, False
     for kw in keywords or []:
-        toks = [t for t in _stems(str(kw)) if len(t) > 1 or t.isdigit()]
-        if not toks:
+        toks = _stems(str(kw))      # every token: "M&A" is "m a", "Porter's" is "porter s"
+        if not toks or (len(toks) == 1 and len(toks[0]) < 2 and not toks[0].isdigit()):
             continue
         if len(toks) >= 2:
             if " " + " ".join(toks) + " " in joined:
