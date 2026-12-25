@@ -447,7 +447,7 @@ class WhatsAppCard(Base):
 
     def test_a_refused_key_stops_it(self):
         import anthropic
-        import httpx
+        import httpx2 as httpx
         req = httpx.Request("POST", "http://x")
         self.claude.error = anthropic.AuthenticationError(
             "no", response=httpx.Response(401, request=req), body=None)

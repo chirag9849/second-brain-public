@@ -17,7 +17,7 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import anthropic  # noqa: E402
-import httpx  # noqa: E402
+import httpx2 as httpx  # noqa: E402  (what the anthropic package uses)
 
 from secondbrain import advice, betterprompt, config  # noqa: E402
 from secondbrain.betterprompt import BetterPrompt, claude_in_front, difference  # noqa: E402
