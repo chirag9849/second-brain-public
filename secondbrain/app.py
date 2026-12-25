@@ -408,8 +408,9 @@ class Controller:
     def _start_brain(self) -> bool:
         try:
             import anthropic
-            from . import reader
+            from . import reader, refused
             from .brain import Brain
+            refused.install("Second Brain")     # a ping with the reason when Claude refuses a call
             self._ensure_vault()            # a search may have opened it already
             client = anthropic.Anthropic(api_key=config.api_key(self.cfg.api.key_env),
                                          timeout=40.0, max_retries=1)

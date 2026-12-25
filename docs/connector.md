@@ -104,4 +104,6 @@ Replace `C:\path\to\second-brain` with where you put the project.
   connector for real on a made-up vault and calls every tool).
 - Run it by hand: `.venv\Scripts\python.exe -m secondbrain.mcp_server --vault <folder>`.
   It waits for Claude on its input; Ctrl+C stops it. `--no-meaning` searches by words only.
+- The meaning model loads at the first search, so that search can take up to 5 seconds longer, or use
+  words alone. After 10 minutes without a search the model is dropped to free memory.
   The vault folder can also be set with the `SECOND_BRAIN_VAULT` environment variable.

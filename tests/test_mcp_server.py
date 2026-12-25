@@ -10,8 +10,10 @@ import asyncio
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest import mock
@@ -283,6 +285,98 @@ class MeaningTest(unittest.TestCase):
         mm = ms.start_meaning(self.v, models_dir=self.tmp / "no-models")
         self.assertIsNone(mm)
         self.assertIn("searched by words", ms.search_notes(self.v, "steel"))
+
+
+class ReadAheadTest(unittest.TestCase):
+    def test_covers_what_the_mcp_package_loads(self):
+        """A cold hard disk takes 10 to 27 s to load the MCP package file by file, so its
+        files are read ahead. If an update brings in other packages, this list is stale."""
+        code = ("import sys; from pathlib import Path; from secondbrain import mcp_server as ms;"
+                "ahead = {Path(f) for f in ms._sdk_files()};"
+                "assert 'mcp' not in sys.modules, 'listing must not import the package';"
+                "from mcp.server.mcpserver import MCPServer;"
+                "used = {Path(m.__cached__) for m in list(sys.modules.values())"
+                "        if 'site-packages' in (getattr(m, '__cached__', None) or '')};"
+                "print(len(used), len(used & ahead))")
+        out = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True,
+                             text=True, timeout=120)
+        self.assertEqual(out.returncode, 0, out.stderr[-600:])
+        used, covered = map(int, out.stdout.split())
+        self.assertGreater(used, 100)
+        self.assertGreaterEqual(covered / used, 0.85)
+
+
+class OnDemandMeaningTest(unittest.TestCase):
+    """The meaning model is loaded by the first search, not at launch, and dropped when idle."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="sb_mcp_d_"))
+        self.root = self.tmp / "vault"
+        make_vault(self.root)
+        write(self.root, "Companies and strategy/ev.md", note_md(
+            "aaaaaaaaaaa9", "EV makers", "Companies and strategy",
+            "Car sales in India rose in October."))
+        self.v = ms.ReadOnlyVault(self.root, TOPICS)
+        self.v.on_demand = ms.OnDemandMeaning(self.v)
+        self.loads = 0
+        real = ms.start_meaning
+
+        def fake(vault, wait=False):
+            self.loads += 1
+            return real(vault, embedder=FakeEmbedder(), wait=wait)
+        patch = mock.patch.object(ms, "start_meaning", fake)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def tearDown(self):
+        self.v.on_demand.drop()
+        self.v.close()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_first_search_loads_it_and_only_once(self):
+        ms.list_topics(self.v)
+        ms.read_note(self.v, "aaaaaaaaaaa1")
+        self.assertEqual(self.loads, 0)
+        for _ in range(2):
+            out = ms.search_notes(self.v, "automobile")
+            self.assertIn("EV makers", out)
+            self.assertIn("words and meaning", out)
+        self.assertEqual(self.loads, 1)
+
+    def test_dropped_when_idle_and_loaded_again(self):
+        with mock.patch.object(ms, "MEANING_IDLE_S", 0.2):
+            ms.search_notes(self.v, "automobile")
+            self.assertIsNotNone(self.v.meaning)
+            end = time.monotonic() + 5
+            while self.v.meaning is not None and time.monotonic() < end:
+                time.sleep(0.02)
+            self.assertIsNone(self.v.meaning)
+        self.assertIn("words and meaning", ms.search_notes(self.v, "automobile"))
+        self.assertEqual(self.loads, 2)
+
+    def test_a_slow_load_does_not_hold_the_search(self):
+        go = threading.Event()
+        self.addCleanup(go.set)
+        with mock.patch.object(ms, "start_meaning", lambda vault, wait=False: go.wait(10)), \
+                mock.patch.object(ms, "MEANING_WAIT_S", 0.05):
+            t = time.monotonic()
+            self.assertIn("searched by words)", ms.search_notes(self.v, "steel"))
+            self.assertLess(time.monotonic() - t, 2)
+
+    def test_launch_does_not_import_numpy(self):
+        # numpy's maths library alone reserved about 490 MB on his 16-thread PC, in every open chat.
+        code = ("import sys\nfrom unittest import mock\nfrom secondbrain import mcp_server as ms\n"
+                "seen = {}\n"
+                "class S:\n    def run(self, how): seen['numpy'] = 'numpy' in sys.modules\n"
+                "with mock.patch.object(ms, 'build_server', lambda v: seen.update(v=v) or S()):\n"
+                "    ms.main(['--vault', sys.argv[1]])\n"
+                "import os\n"
+                "ms.start_meaning(seen['v'], models_dir=sys.argv[1], embedder=object())\n"
+                "print(seen['numpy'], 'numpy' in sys.modules, os.environ['OPENBLAS_NUM_THREADS'])\n")
+        env = {k: v for k, v in os.environ.items() if k != "OPENBLAS_NUM_THREADS"}
+        out = subprocess.run([sys.executable, "-c", code, str(self.root)], cwd=ROOT, text=True,
+                             env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60)
+        self.assertEqual(out.stdout.split(), ["False", "True", "1"])
 
 
 class StdioServerTest(unittest.TestCase):

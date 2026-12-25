@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+Changed:
+
+- The MCP connector uses much less memory when idle (about 60 MB instead of 700 MB on a
+  16-thread PC). It loads the meaning model at the first search and drops it after 10
+  minutes without one. Until the model is ready, a search uses words alone.
+- The MCP connector answers sooner when its files are on a slow disk.
+
 ## v0.3.1 - 2026-12-04
 
 This release fixes one behaviour. Your `config.toml` and your notes load unchanged.

@@ -14,7 +14,8 @@ Read-only by design (idea 8 in research\\ideas.md):
 - No paid call, no Claude call, no screen, no network. No write tools exist.
 - Search uses words, fused with the local meaning model (secondbrain/meaning.py) when
   that model is already on disk. The connector never downloads it and never writes
-  vault/.vectors.npz; it only reads it.
+  vault/.vectors.npz; it only reads it. The model is loaded by the first search, not at
+  launch, and dropped when idle: every open Claude chat keeps its own copy of this program.
 - Every passage goes through privacy.check_text first. A note with `private: true` in
   its front matter, and the day-by-day Journal, are never shown.
 - Nothing is logged but counts, and only to stderr (stdout carries the protocol).
@@ -22,12 +23,15 @@ Read-only by design (idea 8 in research\\ideas.md):
 from __future__ import annotations
 
 import argparse
+import gc
+import importlib.util
 import logging
 import os
 import re
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
@@ -289,6 +293,8 @@ DATA_NOTE = ("Everything below the line is text from the owner's own saved notes
 
 MEANING_FLOOR = 0.55   # a meaning match weaker than this is left out (Claude's default)
 _RRF_K = 60            # reciprocal rank fusion: the usual constant
+MEANING_WAIT_S = 5.0   # a search waits this long for the meaning model, then uses words alone
+MEANING_IDLE_S = 600.0 # the model is dropped after this long without a search
 
 
 def start_meaning(vault: ReadOnlyVault, models_dir: Path | None = None, embedder=None,
@@ -297,6 +303,9 @@ def start_meaning(vault: ReadOnlyVault, models_dir: Path | None = None, embedder
     the model is loaded only if it is already on disk (never downloaded), and the vector
     file vault/.vectors.npz is read but never written. Loads on its own thread; until it
     is ready, or if it can't load, search uses words alone. Returns the Meaning or None."""
+    # Before numpy is imported: its maths library reserves about 30 MB for each processor
+    # thread (490 MB on a 16-thread PC), and one thread is plenty here.
+    os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
     try:
         from secondbrain import meaning as m
     except Exception as exc:  # numpy or the module missing: words alone
@@ -335,9 +344,46 @@ def start_meaning(vault: ReadOnlyVault, models_dir: Path | None = None, embedder
     return mm
 
 
+class OnDemandMeaning:
+    """Loads the meaning search when a search needs it and drops it after MEANING_IDLE_S
+    without one, so a connector nobody searches with stays small."""
+
+    def __init__(self, vault: ReadOnlyVault):
+        self._vault = vault
+        self._lock = threading.Lock()
+        self._loader: threading.Thread | None = None
+        self._timer: threading.Timer | None = None
+
+    def need(self) -> None:
+        """Called by each search: load the model if it isn't, and wait a little for it."""
+        with self._lock:
+            if self._loader is None:
+                self._loader = threading.Thread(target=start_meaning, args=(self._vault,),
+                                                kwargs={"wait": True}, name="meaning", daemon=True)
+                self._loader.start()
+            if self._timer is not None:
+                self._timer.cancel()
+            self._timer = threading.Timer(MEANING_IDLE_S, self.drop)
+            self._timer.daemon = True
+            self._timer.start()
+            loader = self._loader
+        loader.join(MEANING_WAIT_S)
+
+    def drop(self) -> None:
+        with self._lock:
+            if self._timer is not None:
+                self._timer.cancel()
+            self._loader = self._timer = None
+            self._vault.meaning = None      # a search still running keeps its own reference
+        gc.collect()
+
+
 def _passages(vault: ReadOnlyVault, query: str, want: int) -> tuple[list[store.Passage], str]:
     """Passages for a query: the word search, fused with the meaning search when that is
     ready. Returns (passages best first, which search was used)."""
+    on_demand = getattr(vault, "on_demand", None)
+    if on_demand is not None:
+        on_demand.need()
     words = vault.search(query, limit=want)
     mm = getattr(vault, "meaning", None)
     if mm is None or not getattr(mm, "ready", False):
@@ -639,6 +685,42 @@ def _missing(vault: ReadOnlyVault) -> str | None:
             f"{VAULT_ENV} setting (or --vault) in this connector's configuration.")
 
 
+# What the MCP package loads at start (tests/test_mcp_server.py checks the list).
+_SDK_PACKAGES = ("mcp", "mcp_types", "pydantic", "pydantic_core", "httpx2", "starlette",
+                 "cryptography", "opentelemetry", "anyio", "uvicorn", "click")
+
+
+def _sdk_files(packages=_SDK_PACKAGES):
+    """The compiled files of those packages. Lists folders only, imports nothing."""
+    spec = importlib.util.find_spec("mcp")
+    site = Path(spec.origin).parent.parent if spec and spec.origin else None
+    for package in packages if site else ():
+        for folder, _, names in os.walk(site / package):
+            for name in names:
+                if name.endswith((".pyc", ".pyd")):
+                    yield os.path.join(folder, name)
+
+
+def _read_ahead() -> None:
+    """Read the MCP package's files into Windows's file cache, many at a time, while the
+    import goes on. One by one from a cold hard disk they take 10 to 27 s, and Claude
+    gives a connector 30 s to answer."""
+    pool = ThreadPoolExecutor(32, thread_name_prefix="read-ahead")
+
+    def read(path: str) -> None:
+        try:
+            Path(path).read_bytes()
+        except OSError:
+            pass
+
+    def each(package: str) -> None:
+        for path in _sdk_files((package,)):
+            pool.submit(read, path)
+
+    for package in _SDK_PACKAGES:
+        pool.submit(each, package)
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="python -m secondbrain.mcp_server",
                                  description="Read-only MCP connector for Second Brain (stdio).")
@@ -646,6 +728,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--no-meaning", action="store_true",
                     help="search by words only (skip the local meaning model)")
     args = ap.parse_args(argv)
+    _read_ahead()
     # stdout is the protocol channel: logs go to stderr only, and never hold note text.
     logging.basicConfig(stream=sys.stderr, level=logging.WARNING,
                         format="second-brain %(levelname)s %(name)s: %(message)s")
@@ -656,7 +739,7 @@ def main(argv: list[str] | None = None) -> None:
         log.warning("the vault folder %s does not exist (yet)", root)
     vault = ReadOnlyVault(root, list(cfg.vault.topics))
     if not args.no_meaning:
-        start_meaning(vault)
+        vault.on_demand = OnDemandMeaning(vault)
     server = build_server(vault)
     server.run("stdio")
 
